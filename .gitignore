@@ -41,3 +41,10 @@ mlartifacts/
 .idea/
 .DS_Store
 Thumbs.db
+
+# --- Sorties DVC du Jalon 2 (versionnées par DVC, pas par git) ---
+/data/processed/
+/models/
+
+# --- MLflow (base locale) ---
+mlflow.db
