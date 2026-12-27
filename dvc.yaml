@@ -18,4 +18,72 @@ stages:
       - reports/validation.json:
           cache: false
 
-  # TODO Jalon 2 : featurize -> split -> train -> evaluate
+  featurize:
+    cmd: >-
+      python -m steelwatt.features.build
+      --input data/raw/steel_industry_data.csv
+      --output data/processed/features.parquet
+    deps:
+      - src/steelwatt/features/build.py
+      - src/steelwatt/data/validate.py
+      - data/raw/steel_industry_data.csv
+      - reports/validation.json
+    params:
+      - features
+    outs:
+      - data/processed/features.parquet
+
+  split:
+    cmd: >-
+      python -m steelwatt.features.split
+      --input data/processed/features.parquet
+      --output-dir data/processed
+    deps:
+      - src/steelwatt/features/split.py
+      - data/processed/features.parquet
+    params:
+      - split
+    outs:
+      - data/processed/train.parquet
+      - data/processed/val.parquet
+      - data/processed/prod.parquet
+
+  train:
+    cmd: >-
+      python -m steelwatt.models.train
+      --data-dir data/processed
+      --model models/model.joblib
+      --report reports/train_metrics.json
+    deps:
+      - src/steelwatt/models
+      - src/steelwatt/features/build.py
+      - data/processed/train.parquet
+      - data/processed/val.parquet
+    params:
+      - features
+      - train
+    outs:
+      - models/model.joblib
+    metrics:
+      - reports/train_metrics.json:
+          cache: false
+
+  evaluate:
+    cmd: >-
+      python -m steelwatt.models.evaluate
+      --data-dir data/processed
+      --model models/model.joblib
+      --metrics reports/metrics.json
+      --plot reports/figures/pred_vs_actual.png
+    deps:
+      - src/steelwatt/models/evaluate.py
+      - src/steelwatt/models/metrics.py
+      - models/model.joblib
+      - data/processed/val.parquet
+      - data/processed/prod.parquet
+    metrics:
+      - reports/metrics.json:
+          cache: false
+    plots:
+      - reports/figures/pred_vs_actual.png:
+          cache: false
