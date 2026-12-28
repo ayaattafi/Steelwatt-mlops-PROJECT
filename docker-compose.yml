@@ -1,0 +1,29 @@
+# Lance l'API et le front ensemble :
+#   docker compose up --build        puis http://localhost:8501 (front)
+#                                          et http://localhost:8000/docs (API)
+# Les ports publiés se changent avec API_PORT et FRONT_PORT.
+name: steelwatt
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: steelwatt-api:latest
+    ports:
+      - "${API_PORT:-8000}:8000"
+    restart: unless-stopped
+
+  front:
+    build:
+      context: ./frontend
+    image: steelwatt-front:latest
+    environment:
+      # « api » est le nom du service ci-dessus : Docker le résout en adresse.
+      API_URL: http://api:8000
+    ports:
+      - "${FRONT_PORT:-8501}:8501"
+    depends_on:
+      api:
+        condition: service_healthy   # le front attend que /health réponde 200
+    restart: unless-stopped

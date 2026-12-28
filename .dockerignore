@@ -1,0 +1,13 @@
+# Liste blanche : seul ce qui est nécessaire à l'image de l'API est envoyé à
+# Docker (pas de données, de .venv, de .git, de mlruns ni de secrets).
+*
+!Dockerfile
+!pyproject.toml
+!README.md
+!requirements-api.txt
+!src/
+!params.yaml
+!reports/train_metrics.json
+!models/model.joblib
+**/__pycache__
+**/*.pyc
