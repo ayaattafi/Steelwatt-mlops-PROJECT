@@ -14,8 +14,9 @@ import numpy as np
 import pandas as pd
 
 EXAMPLE_CSV: Path = Path(__file__).parent / "exemple_mesures.csv"
-# Exemple du tableau de bord : 4 semaines réelles (décembre 2018).
-DASHBOARD_EXAMPLE_CSV: Path = Path(__file__).parent / "exemple_decembre_2018.csv"
+# Exemple du tableau de bord : 4 semaines réelles (22/11 → 20/12/2018),
+# période de test jamais vue par le modèle.
+DASHBOARD_EXAMPLE_CSV: Path = Path(__file__).parent / "exemple_tableau_de_bord.csv"
 TIMESTAMP: str = "timestamp"
 USAGE: str = "usage_kwh"
 # Colonne facultative (analyse seulement) : jamais envoyée à l'API.

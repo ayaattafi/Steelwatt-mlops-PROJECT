@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import io
-from typing import Any
-
 import pandas as pd
 import streamlit as st
 
@@ -65,7 +63,7 @@ def choose_measurements(key: str) -> pd.DataFrame | None:
 
 # --- Tableau de bord (v2) ------------------------------------------------------
 
-DASHBOARD_EXAMPLE: str = "Exemple : décembre 2018 (4 semaines)"
+DASHBOARD_EXAMPLE: str = "Exemple (4 semaines)"
 MEASUREMENTS_KEY: str = "measurements"
 MEASUREMENTS_ERROR_KEY: str = "measurements_error"
 
@@ -79,12 +77,10 @@ def _read_cached(source: bytes | str) -> pd.DataFrame:
 
 def sidebar_data_source() -> None:
     """Choix des mesures dans le menu latéral, partagé par toutes les pages."""
-    st.markdown("**Données**")
     source = st.radio(
-        "Mesures analysées",
+        "Données analysées",
         (DASHBOARD_EXAMPLE, SOURCE_UPLOAD),
         key="dashboard_source",
-        label_visibility="collapsed",
     )
     st.session_state[MEASUREMENTS_KEY] = None
     st.session_state[MEASUREMENTS_ERROR_KEY] = None
@@ -121,40 +117,12 @@ def require_measurements() -> pd.DataFrame:
     return measurements
 
 
+def number(value: float, decimals: int = 2, sign: bool = False) -> str:
+    """Nombre à la française (« 1 234,50 »), signe « + » facultatif."""
+    text = f"{value:{'+' if sign else ''},.{decimals}f}"
+    return text.replace(",", "\u202f").replace(".", ",").replace("-", "−")
+
+
 def fmt(value: float, unit: str, decimals: int = 2) -> str:
     """Nombre à la française avec son unité (« 1 234,50 kWh / 15 min »)."""
-    text = f"{value:,.{decimals}f}".replace(",", " ").replace(".", ",")
-    return f"{text} {unit}"
-
-
-def kpi(
-    column: Any,
-    label: str,
-    value: str,
-    source: str,
-    delta: str | None = None,
-    delta_color: str = "normal",
-) -> None:
-    """Carte de chiffre clé : valeur, variation éventuelle et origine du chiffre.
-
-    Args:
-        column: Colonne Streamlit où placer la carte.
-        label: Intitulé.
-        value: Valeur formatée avec son unité.
-        source: Origine du chiffre (ex. « réel », « prévision de l'API »).
-        delta: Variation affichée sous la valeur.
-        delta_color: ``normal``, ``inverse`` ou ``off``.
-    """
-    with column.container(border=True):
-        st.metric(label, value, delta=delta, delta_color=delta_color)
-        st.caption(source)
-
-
-def api_badge(health: Any) -> None:
-    """Badge d'état de l'API dans le menu latéral."""
-    if not health.ok:
-        st.badge("API injoignable", icon=":material/error:", color="red")
-    elif health.data.get("model_loaded"):
-        st.badge("API en ligne", icon=":material/check_circle:", color="green")
-    else:
-        st.badge("API sans modèle", icon=":material/warning:", color="orange")
+    return f"{number(value, decimals)} {unit}"

@@ -1,31 +1,46 @@
-"""Tableau de bord Streamlit de SteelWatt : menu, données et état de l'API.
+"""Tableau de bord Streamlit de SteelWatt : menu, données et état du service.
 
 Lancement (depuis le dossier frontend, pour appliquer le thème) ::
 
     cd frontend
     streamlit run app.py
 
-L'adresse de l'API est lue dans la variable d'environnement ``API_URL``
-(par défaut ``http://localhost:8000``).
+L'adresse du service de prévision est lue dans la variable d'environnement
+``API_URL`` (par défaut ``http://localhost:8000``).
 """
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import streamlit as st
 
+import components
 import services
-from api_client import api_url
-from ui import api_badge, sidebar_data_source
+import style
+from ui import sidebar_data_source
 
-st.set_page_config(page_title="SteelWatt · Énergie", page_icon="⚡", layout="wide")
+ASSETS = Path(__file__).parent / "assets"
+
+st.set_page_config(
+    page_title="SteelWatt · Énergie",
+    page_icon=str(ASSETS / "icon.svg"),
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+st.logo(str(ASSETS / "logo.svg"), icon_image=str(ASSETS / "icon.svg"), size="large")
+style.inject()
 
 pages = {
     "Tableau de bord": [
         st.Page(
-            "views/accueil.py", title="Accueil", icon=":material/home:", default=True
+            "views/accueil.py",
+            title="Accueil",
+            icon=":material/dashboard:",
+            default=True,
         ),
     ],
-    "Version 1 (en cours de remplacement)": [
+    "Ancienne version": [
         st.Page(
             "views/prevision.py", title="Prévision (v1)", icon=":material/timeline:"
         ),
@@ -35,13 +50,12 @@ pages = {
 }
 
 with st.sidebar:
-    st.markdown("### ⚡ SteelWatt")
-    st.caption("Tableau de bord énergie · aciérie")
     sidebar_data_source()
-    st.divider()
     if st.button("Actualiser", icon=":material/refresh:", width="stretch"):
-        services.clear()  # avant tout appel : la page relit l'API
-    api_badge(services.call("health"))
-    st.caption(f"API : {api_url()}")
+        services.clear()  # avant tout appel : la page relit le service
+    state = services.service_state()
+    st.markdown(
+        components.service_pill(state.online, state.horizon), unsafe_allow_html=True
+    )
 
 st.navigation(pages).run()

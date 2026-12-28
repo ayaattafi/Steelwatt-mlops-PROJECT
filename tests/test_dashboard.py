@@ -5,23 +5,31 @@ Aucune vraie API : réponses simulées, ou API volontairement injoignable.
 
 from __future__ import annotations
 
+import html
+import re
 from pathlib import Path
 
 import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
+import services
 from analyses import (
     MIN_BASE_FOR_PERCENT,
+    daily_energy,
+    energy_vs_previous,
     last_hours,
     latest_reading,
     peak,
     period_label,
+    recent_accuracy,
+    usual_peak_hour,
     variation,
 )
 from api_client import ApiClient
+from components import Card, card_html, friendly_error
 from mesures import DASHBOARD_EXAMPLE_CSV, LOAD_TYPE, read_measurements, to_observations
-from ui import fmt
+from ui import fmt, number
 
 APP = Path(__file__).resolve().parents[1] / "frontend" / "app.py"
 DOWN_URL = "http://127.0.0.1:9"
@@ -86,9 +94,10 @@ def test_variation_percent_only_on_meaningful_base() -> None:
 
 def test_period_label_and_french_format(example: pd.DataFrame) -> None:
     """Période lisible et nombres à la française avec unité."""
-    assert period_label(example) == "03/12/2018 00:15 → 31/12/2018 00:00"
-    assert fmt(1234.5, "kWh") == "1 234,50 kWh"
-    assert fmt(-0.5, "kWh / 15 min", 1) == "-0,5 kWh / 15 min"
+    assert period_label(example) == "22/11/2018 11:15 → 20/12/2018 11:00"
+    assert fmt(1234.5, "kWh") == "1\u202f234,50 kWh"
+    assert fmt(-0.5, "kWh / 15 min", 1) == "−0,5 kWh / 15 min"
+    assert number(14, 0, sign=True) == "+14"
 
 
 # --- Cache des appels ----------------------------------------------------------
@@ -96,8 +105,6 @@ def test_period_label_and_french_format(example: pd.DataFrame) -> None:
 
 def test_api_calls_are_cached_per_session(monkeypatch: pytest.MonkeyPatch) -> None:
     """Un même appel n'interroge l'API qu'une fois pendant sa durée de validité."""
-    import services
-
     calls = []
 
     def fake_health(self: ApiClient) -> dict:
@@ -116,13 +123,127 @@ def test_api_calls_are_cached_per_session(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_api_failure_is_cached_as_message(monkeypatch: pytest.MonkeyPatch) -> None:
     """API injoignable : résultat d'erreur (message français), sans exception."""
-    import services
-
     monkeypatch.setenv("API_URL", DOWN_URL)
     monkeypatch.setattr(services.st, "session_state", {})
     result = services.call("health")
     assert not result.ok
     assert "injoignable" in result.error
+    assert result.status_code is None
+
+
+# --- Constats ------------------------------------------------------------------
+
+
+def test_energy_compared_with_previous_window() -> None:
+    """Énergie des 24 dernières heures contre les 24 précédentes."""
+    data = _measures([1.0] * 96 + [2.0] * 96)
+    comparison = energy_vs_previous(data, hours=24)
+    assert comparison.current_kwh == pytest.approx(192.0)
+    assert comparison.previous_kwh == pytest.approx(96.0)
+    assert comparison.change_pct == pytest.approx(100.0)
+    # Historique trop court : pas de comparaison inventée.
+    assert energy_vs_previous(_measures([1.0] * 120)).change_pct is None
+
+
+def test_recent_accuracy_only_on_known_actuals() -> None:
+    """Écart moyen calculé uniquement là où le réel est connu."""
+    data = _measures([10.0, 20.0, 30.0])
+    forecasts = pd.DataFrame(
+        {
+            "target_timestamp": data["timestamp"].tolist()
+            + [data["timestamp"].iloc[-1] + pd.Timedelta(minutes=15)],
+            "prediction_kwh": [12.0, 18.0, 30.0, 99.0],
+        }
+    )
+    accuracy = recent_accuracy(data, forecasts)
+    assert accuracy.points == 3
+    assert accuracy.mae_kwh == pytest.approx(4 / 3)
+    assert recent_accuracy(data, services.EMPTY_FORECASTS) is None
+
+
+def test_usual_peak_hour_uses_full_weekdays() -> None:
+    """Heure de pointe sur les jours de semaine complets ; rien sinon."""
+    # 2018-01-01 est un lundi : pic à 10 h (intervalles 10:00-11:00).
+    stamps = pd.date_range("2018-01-01 00:15", periods=96, freq="15min")
+    values = [
+        50.0 if 10 <= (t - pd.Timedelta(minutes=15)).hour < 11 else 1.0 for t in stamps
+    ]
+    usual = usual_peak_hour(pd.DataFrame({"timestamp": stamps, "usage_kwh": values}))
+    assert (usual.hour, usual.mean_kwh, usual.days) == (10, 50.0, 1)
+    assert usual_peak_hour(_measures([1.0] * 50)) is None
+
+
+def test_daily_energy_flags_partial_days() -> None:
+    """Énergie par jour ; le jour incomplet est signalé."""
+    days = daily_energy(_measures([1.0] * 100), days=7)
+    assert days["energy_kwh"].tolist() == [96.0, 4.0]
+    assert days["complete"].tolist() == [True, False]
+    assert days["label"].iloc[0] == "lun.<br>01/01"
+
+
+# --- Lots et horizon -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("n", [0, 96, 97, 2000, 2001, 2688, 5000])
+def test_batches_cover_every_instant_once(n: int) -> None:
+    """Lots de 2 000 mesures maximum : chaque instant prévu une seule fois."""
+    batches = services.plan_batches(n, required=97)
+    predicted = [i for b in batches for i in range(b.start + 96, b.end)]
+    assert predicted == list(range(96, n))
+    assert all(b.end - b.start <= services.MAX_OBSERVATIONS for b in batches)
+
+
+def test_batches_reject_impossible_size() -> None:
+    """Un lot plus petit que le passé requis est refusé."""
+    with pytest.raises(ValueError):
+        services.plan_batches(10, required=5, max_obs=4)
+
+
+def test_horizon_label_comes_from_minutes() -> None:
+    """Horizon affiché d'après la valeur lue, jamais deviné."""
+    assert services.horizon_label(60) == "1 h"
+    assert services.horizon_label(15) == "15 min"
+    assert services.horizon_label(None) is None
+    assert services.horizon_label(0) is None
+
+
+def test_forecasts_are_concatenated_across_batches(
+    monkeypatch: pytest.MonkeyPatch, example: pd.DataFrame
+) -> None:
+    """4 semaines : 2 requêtes, prévisions continues sans doublon."""
+    received = _mock_api(monkeypatch, prediction=6.0)
+    monkeypatch.setattr(services.st, "session_state", {})
+    result = services.forecasts(example, required=97)
+    assert result.ok
+    assert [len(r) for r in received] == [2000, 2688 - 1904]
+    assert len(result.frame) == len(example) - 96
+    assert result.frame["timestamp"].is_unique
+    assert result.frame["timestamp"].iloc[0] == example["timestamp"].iloc[96]
+
+
+# --- Composants ----------------------------------------------------------------
+
+
+def test_card_html_escapes_text() -> None:
+    """Le texte des cartes est échappé (pas d'HTML injecté depuis un CSV)."""
+    rendered = card_html(Card("<b>x</b>", "1,00", "kWh", "note"))
+    assert "&lt;b&gt;x&lt;/b&gt;" in rendered
+    assert '<span class="sw-unit">kWh</span>' in rendered
+
+
+def test_friendly_errors_have_no_technical_terms() -> None:
+    """Messages du tableau de bord sans jargon (API, JSON, routes)."""
+    messages = [
+        friendly_error("x", None),
+        friendly_error("x", 503),
+        friendly_error("Mesures refusées par l'API : ligne 3", 422),
+        friendly_error("x", 500),
+    ]
+    for message in messages:
+        assert (
+            "API" not in message and "JSON" not in message and "/predict" not in message
+        )
+    assert messages[2].endswith("ligne 3")
 
 
 # --- Page Accueil --------------------------------------------------------------
@@ -135,20 +256,27 @@ def _app(monkeypatch: pytest.MonkeyPatch, url: str = DOWN_URL) -> AppTest:
 
 
 def _mock_api(monkeypatch: pytest.MonkeyPatch, prediction: float) -> list:
-    """Simule une API en ligne ; renvoie la liste des observations reçues."""
+    """Simule un service en ligne (prévision constante) ; renvoie les envois."""
     received: list = []
 
-    def fake_predict(self: ApiClient, observations: list) -> dict:
+    def fake_batch(self: ApiClient, observations: list) -> dict:
         received.append(observations)
+        stamps = pd.to_datetime([o["timestamp"] for o in observations[96:]])
         return {
-            "timestamp": observations[-1]["timestamp"],
-            "target_timestamp": "2018-12-31T01:00:00",
-            "prediction_kwh": prediction,
             "model_name": "xgboost",
             "model_version": "5",
+            "n_predictions": len(stamps),
+            "predictions": [
+                {
+                    "timestamp": t.isoformat(),
+                    "target_timestamp": (t + pd.Timedelta(hours=1)).isoformat(),
+                    "prediction_kwh": prediction,
+                }
+                for t in stamps
+            ],
         }
 
-    monkeypatch.setattr(ApiClient, "predict", fake_predict)
+    monkeypatch.setattr(ApiClient, "predict_batch", fake_batch)
     monkeypatch.setattr(ApiClient, "model_info", lambda self: MODEL_INFO)
     monkeypatch.setattr(
         ApiClient, "health", lambda self: {"status": "ok", "model_loaded": True}
@@ -156,42 +284,65 @@ def _mock_api(monkeypatch: pytest.MonkeyPatch, prediction: float) -> list:
     return received
 
 
+def _cards(app: AppTest) -> dict[str, str]:
+    """Cartes affichées : intitulé → HTML de la carte."""
+    cards = {}
+    for block in app.main.markdown:
+        match = re.search(r'sw-card-label">([^<]+)<', block.value)
+        if match:
+            cards[html.unescape(match.group(1))] = block.value
+    return cards
+
+
+def _value(card: str) -> str:
+    """Valeur principale d'une carte."""
+    return html.unescape(re.search(r'sw-card-value">([^<]+)<', card).group(1))
+
+
 def test_home_shows_real_values_and_forecast(
     monkeypatch: pytest.MonkeyPatch, example: pd.DataFrame
 ) -> None:
-    """Accueil : réel du CSV, prévision de l'API, variation et pic."""
+    """Accueil : réel du CSV, prévision du service, variation, pic et constats."""
     received = _mock_api(monkeypatch, prediction=6.0)
     app = _app(monkeypatch)
     app.run()
     assert not app.exception
+    cards = _cards(app)
     now, top = latest_reading(example), peak(example, 24)
-    values = {m.label: m for m in app.main.metric}
-    assert values["Consommation actuelle"].value == fmt(now.value, "kWh / 15 min")
-    assert values["Prévue à 01:00"].value == "6,00 kWh / 15 min"
+    assert _value(cards["Consommation actuelle"]) == number(now.value)
+    assert _value(cards["Prévision à 1 h"]) == "6,00"
+    assert "Pour 12:00 le 20/12" in cards["Prévision à 1 h"]
     expected = variation(now.value, 6.0)
-    assert values["Variation prévue"].value.endswith("kWh")
-    if expected.delta_pct is not None:
-        assert values["Variation prévue"].delta == f"{expected.delta_pct:+.0f} %"
-    assert values["Pic des dernières 24 h"].value == fmt(top.value, "kWh / 15 min")
-    # Seules les 97 dernières mesures (requises par le modèle) sont envoyées.
-    assert len(received[0]) == 97
-    assert received[0][-1]["timestamp"] == "2018-12-31T00:00:00"
-    assert "API en ligne · modèle xgboost v5" in app.main.success[0].value
-    assert any("API en ligne" in m.value for m in app.sidebar.markdown)
+    assert (
+        _value(cards["Variation prévue"])
+        == f"{number(expected.delta_pct, 0, sign=True)} %"
+    )
+    assert _value(cards["Pic sur 24 h"]) == number(top.value)
+    # Une seule requête : passé requis (97) + 24 h + horizon (4) - 1 mesures.
+    assert [len(r) for r in received] == [96 + 4 + 97 - 1]
+    assert received[0][-1]["timestamp"] == "2018-12-20T11:00:00"
+    banner = next(m.value for m in app.main.markdown if 'class="sw-banner"' in m.value)
+    assert "22/11/2018 11:15 → 20/12/2018 11:00" in banner
+    assert "horizon 1 h" in banner
+    facts = next(m.value for m in app.main.markdown if 'class="sw-fact"' in m.value)
+    assert "3\u202f484 kWh" in facts and "96 points comparés" in facts
+    assert not app.main.warning
 
 
-def test_home_when_api_is_down_keeps_real_values(
+def test_home_when_service_is_down_keeps_real_values(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """API arrêtée : réel visible, prévision « Indisponible », message clair."""
+    """Service arrêté : réel visible, prévision « — », message sans jargon."""
     app = _app(monkeypatch)
     app.run()
     assert not app.exception
-    values = {m.label: m.value for m in app.main.metric}
-    assert values["Prévision à 1 h"] == "Indisponible"
-    assert values["Variation prévue"] == "Indisponible"
-    assert values["Consommation actuelle"].endswith("kWh / 15 min")
-    assert any("injoignable" in e.value for e in app.main.error)
+    cards = _cards(app)
+    assert _value(cards["Prévision"]) == "—"
+    assert _value(cards["Variation prévue"]) == "—"
+    assert _value(cards["Consommation actuelle"]) != "—"
+    assert "ne répond pas" in app.main.warning[0].value
+    assert "API" not in app.main.warning[0].value
+    assert any("Prévision indisponible" in m.value for m in app.sidebar.markdown)
 
 
 def test_home_without_uploaded_file(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -202,11 +353,4 @@ def test_home_without_uploaded_file(monkeypatch: pytest.MonkeyPatch) -> None:
     app.sidebar.radio[0].set_value("Importer un fichier CSV").run()
     assert not app.exception
     assert "Importez un fichier CSV" in app.main.info[0].value
-    assert not app.main.metric
-
-
-def test_sidebar_badge_when_api_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Le menu latéral signale une API injoignable."""
-    app = _app(monkeypatch)
-    app.run()
-    assert any("API injoignable" in m.value for m in app.sidebar.markdown)
+    assert not _cards(app)

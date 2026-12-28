@@ -28,6 +28,7 @@ WORKDIR /app
 COPY *.py *.csv ./
 COPY .streamlit ./.streamlit
 COPY views ./views
+COPY assets ./assets
 
 USER steelwatt
 EXPOSE 8501

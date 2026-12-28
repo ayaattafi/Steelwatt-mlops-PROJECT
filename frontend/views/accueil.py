@@ -1,97 +1,185 @@
-"""Page « Accueil » : la situation en un coup d'œil."""
+"""Page « Accueil » : la situation de l'usine en un coup d'œil.
+
+Toutes les prévisions viennent du service de prévision ; les autres chiffres
+sont calculés sur les mesures réelles.
+"""
 
 from __future__ import annotations
 
-import pandas as pd
 import streamlit as st
 
 import charts
+import components
 import services
-from analyses import last_hours, latest_reading, peak, period_label, variation
-from mesures import to_observations
-from ui import fmt, kpi, require_measurements
+import style
+from analyses import (
+    daily_energy,
+    energy_vs_previous,
+    last_hours,
+    latest_reading,
+    peak,
+    recent_accuracy,
+    usual_peak_hour,
+    variation,
+)
+from components import NO_DATA, Card, Fact
+from ui import number, require_measurements
 
 UNIT = "kWh / 15 min"
-MAX_SENT = 2_000  # limite de l'API par requête
+WINDOW_STEPS = 96  # 24 h au pas de 15 min
 
-st.title("Tableau de bord énergie")
 measurements = require_measurements()
-st.caption(
-    f"Données : {period_label(measurements)} · "
-    f"{fmt(len(measurements), 'mesures', 0)} au pas de 15 min"
-)
+state = services.service_state()
+components.banner("Accueil", measurements, state.online, state.horizon)
 
 now = latest_reading(measurements)
 top = peak(measurements, hours=24)
 
-# Prévision : uniquement l'API. On n'envoie que les mesures nécessaires.
-info = services.call("model_info")
-needed = info.data["required_observations"] if info.ok else MAX_SENT
-forecast = services.call(
-    "predict", to_observations(measurements.tail(min(needed, MAX_SENT)))
-)
+# Prévisions dont l'instant prévu couvre les dernières 24 h et l'heure à venir :
+# on n'envoie que les mesures nécessaires (passé requis + fenêtre + horizon).
+forecast = None
+if state.online and state.required:
+    horizon_steps = int(state.info.data["horizon_minutes"]) // 15
+    sent = WINDOW_STEPS + horizon_steps + state.required - 1
+    with st.spinner("Calcul des prévisions…"):
+        forecast = services.forecasts(measurements.tail(sent), state.required)
 
-cards = st.columns(4)
-kpi(
-    cards[0],
-    "Consommation actuelle",
-    fmt(now.value, UNIT),
-    f"Réel · mesure du {now.timestamp:%d/%m à %H:%M}",
-)
-if forecast.ok:
-    target = pd.Timestamp(forecast.data["target_timestamp"])
-    value = float(forecast.data["prediction_kwh"])
-    change = variation(now.value, value)
-    kpi(
-        cards[1],
-        f"Prévue à {target:%H:%M}",
-        fmt(value, UNIT),
-        f"Prévision de l'API · modèle {forecast.data['model_name']} "
-        f"v{forecast.data['model_version']}",
+latest = None
+if forecast is not None and forecast.ok and not forecast.frame.empty:
+    latest = forecast.frame.iloc[-1]
+
+title_horizon = f"Prévision à {state.horizon}" if state.horizon else "Prévision"
+if latest is not None:
+    change = variation(now.value, float(latest["prediction_kwh"]))
+    forecast_card = Card(
+        title_horizon,
+        number(float(latest["prediction_kwh"])),
+        UNIT,
+        f"Pour {latest['target_timestamp']:%H:%M} le "
+        f"{latest['target_timestamp']:%d/%m}",
+        accent=style.FORECAST,
     )
-    kpi(
-        cards[2],
+    trend = "hausse" if change.delta_kwh > 0 else "baisse"
+    change_card = Card(
         "Variation prévue",
-        ("+" if change.delta_kwh >= 0 else "") + fmt(change.delta_kwh, "kWh"),
         (
-            "Prévision comparée à la dernière mesure"
+            f"{number(change.delta_pct, 0, sign=True)} %"
+            if change.delta_pct is not None
+            else number(change.delta_kwh, sign=True)
+        ),
+        "" if change.delta_pct is not None else "kWh",
+        (
+            f"{number(change.delta_kwh, sign=True)} kWh · {trend}"
             if change.delta_pct is not None
             else "% non calculé : consommation actuelle quasi nulle"
         ),
-        delta=None if change.delta_pct is None else f"{change.delta_pct:+.0f} %",
-        delta_color="inverse",  # une hausse de consommation s'affiche en rouge
+        accent=style.FORECAST,
     )
 else:
-    target, value = None, None
-    kpi(cards[1], "Prévision à 1 h", "Indisponible", "L'API n'a pas répondu")
-    kpi(cards[2], "Variation prévue", "Indisponible", "Nécessite la prévision")
-kpi(
-    cards[3],
-    "Pic des dernières 24 h",
-    fmt(top.value, UNIT),
-    f"Réel · le {top.timestamp:%d/%m à %H:%M}",
+    forecast_card = Card(
+        title_horizon, NO_DATA, foot="Prévision indisponible", accent=style.ALERT
+    )
+    change_card = Card(
+        "Variation prévue", NO_DATA, foot="Nécessite la prévision", accent=style.ALERT
+    )
+
+components.cards(
+    [
+        Card(
+            "Consommation actuelle",
+            number(now.value),
+            UNIT,
+            f"Réel · à {now.timestamp:%H:%M} le {now.timestamp:%d/%m}",
+            accent=style.ACTUAL,
+        ),
+        forecast_card,
+        change_card,
+        Card(
+            "Pic sur 24 h",
+            number(top.value),
+            UNIT,
+            f"Réel · à {top.timestamp:%H:%M} le {top.timestamp:%d/%m}",
+            accent=style.ACTUAL,
+        ),
+    ]
 )
 
-if not forecast.ok:
-    st.error(forecast.error)
+if forecast is not None and not forecast.ok:
+    st.warning(
+        components.friendly_error(forecast.error.error, forecast.error.status_code),
+        icon=":material/warning:",
+    )
+elif not state.online:
+    st.warning(
+        (
+            components.friendly_error(state.info.error, state.info.status_code)
+            if not state.info.ok
+            else "Le service de prévision est démarré, mais aucun modèle n'est chargé."
+        ),
+        icon=":material/warning:",
+    )
 
+st.write("")
+frame = forecast.frame if forecast is not None else services.EMPTY_FORECASTS
+window = last_hours(measurements, 24)
 with st.container(border=True):
-    st.markdown("**Dernières 24 heures et prévision à 1 h**")
+    st.markdown("### Dernières 24 heures")
     st.plotly_chart(
-        charts.recent_with_forecast(last_hours(measurements, 24), target, value),
+        charts.day_with_forecast(
+            window,
+            frame[frame["target_timestamp"] > window["timestamp"].iloc[0]],
+            state.horizon,
+        ),
         width="stretch",
         config=charts.PLOTLY_CONFIG,
     )
 
-health = services.call("health")
-if health.ok and health.data.get("model_loaded") and info.ok:
-    st.success(
-        f"API en ligne · modèle {info.data['model_name']} "
-        f"v{info.data['model_version']} · horizon {info.data['horizon_minutes']} min",
-        icon=":material/check_circle:",
+left, right = st.columns(2)
+with left.container(border=True, height="stretch"):
+    st.markdown("### Constats")
+    comparison = energy_vs_previous(measurements, hours=24)
+    if comparison.change_pct is not None:
+        energy_text = (
+            f"{number(comparison.current_kwh, 0)} kWh consommés, soit "
+            f"{number(comparison.change_pct, 0, sign=True)} % par rapport "
+            "aux 24 h précédentes."
+        )
+    else:
+        energy_text = (
+            f"{number(comparison.current_kwh, 0)} kWh consommés "
+            "(pas assez d'historique pour comparer)."
+        )
+    accuracy = recent_accuracy(measurements, frame, hours=24)
+    accuracy_text = (
+        f"Écart moyen de {number(accuracy.mae_kwh)} kWh par quart d'heure entre "
+        f"prévu et réel ({accuracy.points} points comparés)."
+        if accuracy is not None
+        else "Donnée insuffisante : aucune prévision à comparer au réel."
     )
-elif health.ok:
-    st.warning(
-        "API en ligne, mais aucun modèle n'est chargé : prévisions indisponibles.",
-        icon=":material/warning:",
+    usual = usual_peak_hour(measurements)
+    peak_text = (
+        f"Vers {usual.hour} h–{usual.hour + 1} h : {number(usual.mean_kwh)} {UNIT} "
+        f"en moyenne sur {usual.days} jours de semaine."
+        if usual is not None
+        else "Donnée insuffisante : aucun jour de semaine complet."
     )
+    components.facts(
+        [
+            Fact("⚡", "Énergie des dernières 24 h", energy_text),
+            Fact("🎯", "Fiabilité des prévisions (24 h)", accuracy_text),
+            Fact("🕘", "Heure de pointe habituelle", peak_text),
+        ]
+    )
+
+with right.container(border=True, height="stretch"):
+    st.markdown("### Énergie par jour (7 derniers jours)")
+    days = daily_energy(measurements, days=7)
+    st.plotly_chart(
+        charts.daily_energy(days), width="stretch", config=charts.PLOTLY_CONFIG
+    )
+    if not days["complete"].all():
+        st.markdown(
+            '<span class="sw-note">Barres claires : journée incomplète dans '
+            "les données.</span>",
+            unsafe_allow_html=True,
+        )
