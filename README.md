@@ -29,7 +29,7 @@ La fiche de cadrage complète est dans [SYNOPSIS.md](SYNOPSIS.md).
 UCI Steel Industry ──► DVC + DagsHub (ingest → validate → featurize [lags, t+1h] → split temporel)
                                          │
                                          ▼
-   Train (Persistance / Ridge / RF / XGBoost) ──► MLflow Tracking ──► Registry (@champion)
+   Train (Persistance / Ridge / RF / XGBoost / ARIMA-Fourier / LSTM) ──► MLflow ──► Registry (@champion)
                                          │
                                          ▼
 GitHub (PR) ──► Actions CI (lint + pytest) + rapport CML ──► Image Docker ──► Nginx ──► API blue / green
@@ -45,24 +45,43 @@ GitHub (PR) ──► Actions CI (lint + pytest) + rapport CML ──► Image D
                challenger meilleur que le champion (MAE) ? ──► promotion Registry ──► bascule Blue/Green
 ```
 
-État actuel (**Jalon 2**) : pipeline DVC `ingest → validate → featurize → split →
-train → evaluate`, 4 modèles suivis dans MLflow, champion dans le Model Registry.
+État actuel (**Jalon 2 + séries temporelles**) : pipeline DVC `ingest → validate →
+featurize → split → train → evaluate`, 6 modèles suivis dans MLflow (dont un
+ARIMA-Fourier et un LSTM PyTorch), champion dans le Model Registry.
 
-## Résultats (Jalon 2)
+## Résultats
 
 Cible `Usage_kWh_t+1h`. Entraînement janvier – août, validation septembre –
-octobre, production novembre – décembre (découpage sur l'horodatage de la cible).
+octobre, test (« production ») novembre – décembre, découpage sur l'horodatage
+de la cible, sans mélange. Le champion est choisi sur la **RMSE de validation** ;
+le test ne sert qu'à mesurer. MAPE calculée sur les intervalles > 5 kWh.
 
-| Modèle | MAE val. | RMSE val. | R² val. |
-|---|---|---|---|
-| Persistance (référence) | 12,50 | 25,20 | 0,348 |
-| Ridge | 13,95 | 22,41 | 0,484 |
-| Random Forest | 6,74 | 13,79 | 0,805 |
-| **XGBoost (champion)** | **6,59** | **13,11** | **0,824** |
+| Modèle | Type | RMSE val. | MAE val. | R² val. | MAPE val. | RMSE test | R² test |
+|---|---|---|---|---|---|---|---|
+| **XGBoost (champion)** | tabulaire | **13,11** | **6,59** | **0,824** | 32,3 % | **11,99** | **0,852** |
+| LSTM (PyTorch) | série temporelle | 13,57 | 6,96 | 0,811 | 36,2 % | 12,85 | 0,830 |
+| Random Forest | tabulaire | 13,79 | 6,74 | 0,805 | 37,6 % | 13,77 | 0,804 |
+| ARIMA + Fourier | série temporelle | 20,27 | 13,98 | 0,578 | 70,5 % | 19,56 | 0,605 |
+| Ridge | tabulaire | 22,41 | 13,95 | 0,484 | 77,5 % | 22,34 | 0,485 |
+| Persistance (t+1h = t) | référence | 25,20 | 12,50 | 0,348 | 92,5 % | 24,34 | 0,389 |
 
-Sur la période de production, jamais vue, le champion obtient MAE 6,23 kWh,
-RMSE 11,99 et R² 0,852, soit un gain de 47,6 % sur la persistance
-(`reports/metrics.json`, graphique `reports/figures/pred_vs_actual.png`).
+Tableau complet : `reports/model_comparison.md`. Sur le test, jamais vu, le
+champion gagne 47,6 % de MAE sur la persistance (`reports/metrics.json`,
+graphique `reports/figures/pred_vs_actual.png`).
+
+Modèles de séries temporelles :
+
+* **LSTM** : fenêtres glissantes de 96 pas (24 h) → prévision à t + 1 h ;
+  normalisation ajustée sur le train seulement ; arrêt anticipé sur les 10 %
+  les plus récents du train (la validation reste intacte pour le choix du
+  champion) ; courbe `reports/figures/lstm_loss.png`, scalers journalisés
+  dans MLflow.
+* **ARIMA + Fourier** : ARIMA(2,0,1) sur l'écart aux cycles journalier et
+  hebdomadaire, décrits par des termes de Fourier (un SARIMA à saison de 96 pas
+  serait très lent et ne gérerait qu'un cycle).
+
+Les deux lisent la fin de la période précédente comme contexte (uniquement du
+passé) ; ils sont enregistrés dans MLflow au format `pyfunc`.
 
 `Load_Type` est exclu des features par défaut (`use_load_type` dans
 `params.yaml`) : ses 62 jours entièrement « Light » coïncident presque
@@ -82,13 +101,14 @@ steelwatt-mlops/
 │   └── 01_eda_check.ipynb     # vérification Load_Type / fuite de cible
 ├── reports/
 │   ├── validation.json        # contrôles qualité du dataset brut
-│   ├── train_metrics.json     # comparaison des modèles (validation)
+│   ├── train_metrics.json     # métriques de tous les modèles (val + test)
+│   ├── model_comparison.md    # tableau comparatif des 6 modèles
 │   ├── metrics.json           # champion sur validation et production
-│   └── figures/               # graphique réel vs prévu
+│   └── figures/               # réel vs prévu, courbe d'apprentissage LSTM
 ├── src/steelwatt/
 │   ├── data/                  # ingest.py, validate.py
 │   ├── features/              # build.py (features, cible t+1h), split.py
-│   └── models/                # pipelines, persistance, train (MLflow), evaluate
+│   └── models/                # pipelines, ARIMA, LSTM, train (MLflow), evaluate
 ├── tests/                     # tests pytest (sans réseau)
 ├── params.yaml                # paramètres du pipeline (features, split, modèles)
 ├── dvc.yaml / dvc.lock        # pipeline DVC
@@ -104,6 +124,7 @@ Prérequis : Python 3.11.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate   # Windows : .venv\Scripts\activate
+pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements-dev.txt && pip install -e . --no-deps
 ```
 
