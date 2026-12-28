@@ -31,6 +31,10 @@ dependencies = [
     "matplotlib>=3.8",
     "statsmodels>=0.14",
     "torch>=2.2",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "pydantic>=2.6",
+    "prometheus-client>=0.20",
 ]
 
 [project.scripts]

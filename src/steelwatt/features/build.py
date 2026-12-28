@@ -94,6 +94,67 @@ def build_features(
     df = raw.copy()
     df[TIMESTAMP] = parse_timestamps(df["date"])
     df = df.sort_values(TIMESTAMP).reset_index(drop=True)
+    out = compute_features(df, horizon, lags, rolling_window, use_load_type)
+    out[TARGET] = df[CURRENT_USAGE].shift(-horizon)
+
+    out = out.dropna().reset_index(drop=True)
+    numeric, categorical = get_feature_columns(lags, rolling_window, use_load_type)
+    ordered = [TIMESTAMP, TARGET_TIMESTAMP, *numeric, *categorical, TARGET]
+    return out[ordered]
+
+
+def calendar_columns(timestamps: pd.Series) -> pd.DataFrame:
+    """Recalcule ``NSM``, ``WeekStatus`` et ``Day_of_week`` depuis l'horodatage.
+
+    Convention du dataset : l'horodatage marque la **fin** de l'intervalle, et
+    l'intervalle 23:45 → 00:00 appartient à la journée qui se termine. Le jour
+    est donc celui de « horodatage − 1 minute ». Vérifié sur les 35 040 lignes.
+
+    Args:
+        timestamps: Horodatages de fin d'intervalle.
+
+    Returns:
+        Les trois colonnes calendaires, au format du dataset brut.
+    """
+    ts = pd.to_datetime(timestamps).reset_index(drop=True)
+    day = ts - pd.Timedelta(minutes=1)
+    return pd.DataFrame(
+        {
+            "NSM": (ts - ts.dt.normalize()).dt.total_seconds().astype(int),
+            "WeekStatus": day.dt.day_of_week.ge(5).map(
+                {True: "Weekend", False: "Weekday"}
+            ),
+            "Day_of_week": day.dt.day_name(),
+        }
+    )
+
+
+def compute_features(
+    df: pd.DataFrame,
+    horizon: int,
+    lags: list[int],
+    rolling_window: int,
+    use_load_type: bool,
+) -> pd.DataFrame:
+    """Calcule les features de chaque ligne, sans la cible.
+
+    Fonction partagée par l'entraînement et l'API : les features servies en
+    production sont ainsi calculées exactement comme à l'entraînement. Les
+    premières lignes ont des retards manquants (``NaN``).
+
+    Args:
+        df: Observations triées avec ``timestamp`` et les colonnes brutes.
+        horizon: Nombre de pas de 15 min entre l'instant de prévision et la cible.
+        lags: Retards de ``Usage_kWh`` à calculer (en pas).
+        rolling_window: Taille de la moyenne glissante de ``Usage_kWh`` (en pas).
+        use_load_type: Conserver ``Load_Type`` comme feature.
+
+    Returns:
+        Les horodatages et les features, une ligne par observation.
+
+    Raises:
+        ValueError: Si la série n'a pas un pas régulier de 15 min.
+    """
     steps = df[TIMESTAMP].diff().dropna()
     if not (steps == STEP).all():
         raise ValueError("La série doit avoir un pas régulier de 15 min")
@@ -115,12 +176,8 @@ def build_features(
     )
     for col in categorical:
         out[col] = df[col]
-    out[TARGET_TIMESTAMP] = df[TIMESTAMP].shift(-horizon)
-    out[TARGET] = usage.shift(-horizon)
-
-    out = out.dropna().reset_index(drop=True)
-    ordered = [TIMESTAMP, TARGET_TIMESTAMP, *numeric, *categorical, TARGET]
-    return out[ordered]
+    out[TARGET_TIMESTAMP] = df[TIMESTAMP] + horizon * STEP
+    return out[[TIMESTAMP, TARGET_TIMESTAMP, *numeric, *categorical]]
 
 
 def featurize_file(
