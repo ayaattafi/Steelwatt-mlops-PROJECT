@@ -41,6 +41,7 @@ pages = {
         ),
         st.Page("views/prevision.py", title="Prévision", icon=":material/speed:"),
         st.Page("views/journee.py", title="Journée", icon=":material/calendar_today:"),
+        st.Page("views/analyse.py", title="Analyse", icon=":material/grid_on:"),
     ],
     "Ancienne version": [
         st.Page("views/etat.py", title="État (v1)", icon=":material/monitor_heart:"),

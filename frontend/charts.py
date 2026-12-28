@@ -284,3 +284,131 @@ def hourly_errors(errors: pd.DataFrame) -> go.Figure:
     )
     fig.update_layout(hovermode="closest", bargap=0.25)
     return themed(fig, "écart moyen (kWh / 15 min)", height=260)
+
+
+ACTUAL_SCALE: list[list] = [
+    [0.0, style.CARD],
+    [0.45, "#2B6CB0"],
+    [0.8, style.ACTUAL],
+    [1.0, "#D6EAFF"],
+]
+DAY_NAMES_LONG: tuple[str, ...] = (
+    "lundi",
+    "mardi",
+    "mercredi",
+    "jeudi",
+    "vendredi",
+    "samedi",
+    "dimanche",
+)
+
+
+def heatmap(table: pd.DataFrame) -> go.Figure:
+    """Carte de chaleur : énergie moyenne par heure et jour de la semaine.
+
+    Args:
+        table: 7 lignes (lundi à dimanche) x 24 colonnes (heures), en kWh.
+
+    Returns:
+        La figure.
+    """
+    hours = [f"{h} h" for h in table.columns]
+    days = [DAY_NAMES_LONG[d] for d in table.index]
+    ends = [f"{(h + 1) % 24} h" for h in table.columns]
+    fig = go.Figure(
+        go.Heatmap(
+            z=table.to_numpy(),
+            x=hours,
+            y=days,
+            customdata=[ends] * len(days),
+            colorscale=ACTUAL_SCALE,
+            xgap=2,
+            ygap=2,
+            colorbar={
+                "title": {"text": "kWh / h", "side": "right"},
+                "outlinewidth": 0,
+                "tickfont": {"color": style.MUTED},
+            },
+            hovertemplate="%{y}, %{x} – %{customdata} : %{z:.1f} kWh<extra></extra>",
+            hoverongaps=False,
+        )
+    )
+    fig.update_yaxes(autorange="reversed", showgrid=False, title_text="")
+    fig.update_xaxes(
+        showgrid=False,
+        showspikes=False,
+        tickmode="array",
+        tickvals=hours[::3],
+        tickangle=0,
+    )
+    fig.update_layout(hovermode="closest")
+    fig = themed(fig, "", height=340)
+    fig.update_yaxes(title_text="", rangemode="normal")
+    return fig
+
+
+def week_profiles(profiles: pd.DataFrame) -> go.Figure:
+    """Profil moyen d'une journée : jours ouvrés contre week-end.
+
+    Args:
+        profiles: Colonnes ``hour``, ``semaine`` et ``weekend`` (kWh / 15 min).
+
+    Returns:
+        La figure.
+    """
+    hours = [f"{h} h" for h in profiles["hour"]]
+    fig = go.Figure()
+    fig.add_scatter(
+        x=hours,
+        y=profiles["semaine"],
+        name="Jours ouvrés",
+        mode="lines",
+        line={"color": style.ACTUAL, "width": 2.2, "shape": "spline"},
+        hovertemplate="%{y:.1f} kWh",
+    )
+    fig.add_scatter(
+        x=hours,
+        y=profiles["weekend"],
+        name="Week-end",
+        mode="lines",
+        line={"color": style.MUTED, "width": 2, "dash": "dot", "shape": "spline"},
+        hovertemplate="%{y:.1f} kWh",
+    )
+    fig.update_xaxes(type="category", tickmode="array", tickvals=hours[::3])
+    return themed(fig, "moyenne (kWh / 15 min)", height=280)
+
+
+def load_shares(shares: pd.DataFrame) -> go.Figure:
+    """Part du temps et de l'énergie par type de charge (barres horizontales).
+
+    Args:
+        shares: Colonnes ``label``, ``time_share`` et ``energy_share`` (%).
+
+    Returns:
+        La figure.
+    """
+    fig = go.Figure()
+    for column, name, color in (
+        ("time_share", "Part du temps", style.MUTED),
+        ("energy_share", "Part de l'énergie", style.ACTUAL),
+    ):
+        fig.add_bar(
+            y=shares["label"],
+            x=shares[column],
+            name=name,
+            orientation="h",
+            marker={"color": color, "cornerradius": 4},
+            text=[f"{v:.0f} %" for v in shares[column]],
+            textposition="outside",
+            cliponaxis=False,
+            hovertemplate="%{y} : %{x:.1f} %<extra>" + name + "</extra>",
+        )
+    fig.update_layout(barmode="group", hovermode="closest", bargap=0.3)
+    fig.update_yaxes(autorange="reversed", rangemode="normal", showgrid=False)
+    top = float(shares[["time_share", "energy_share"]].to_numpy().max())
+    fig.update_xaxes(
+        range=[0, min(100.0, top * 1.25 + 5)], ticksuffix=" %", showspikes=False
+    )
+    fig = themed(fig, "", height=280)
+    fig.update_yaxes(title_text="", rangemode="normal")
+    return fig

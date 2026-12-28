@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from mesures import TIMESTAMP, USAGE
+from mesures import LOAD_TYPE, TIMESTAMP, USAGE
 
 # En dessous de 1 kWh / 15 min (usine quasi à l'arrêt), une variation en %
 # n'a pas de sens : 0,1 → 0,3 kWh ferait « +200 % ».
@@ -323,3 +323,107 @@ def to_export(comparison: pd.DataFrame) -> bytes:
         float_format="%.3f",
         date_format="%Y-%m-%d %H:%M",
     ).encode("utf-8-sig")
+
+
+# --- Analyse des habitudes de consommation -------------------------------------
+
+LOAD_LABELS: dict[str, str] = {
+    "Light_Load": "Charge légère",
+    "Medium_Load": "Charge moyenne",
+    "Maximum_Load": "Charge maximale",
+}
+NIGHT_HOURS: tuple[int, int] = (0, 6)  # veille : de 0 h à 6 h
+
+
+def _complete(measurements: pd.DataFrame) -> pd.DataFrame:
+    """Mesures des jours complets, avec jour, heure et jour de semaine."""
+    start = interval_start(measurements[TIMESTAMP])
+    frame = measurements.assign(
+        day=start.dt.normalize(), hour=start.dt.hour, weekday=start.dt.day_of_week
+    )
+    counts = frame.groupby("day")[USAGE].transform("size")
+    return frame[counts == STEPS_PER_DAY]
+
+
+def weekday_hour_heatmap(measurements: pd.DataFrame) -> pd.DataFrame:
+    """Énergie moyenne par heure (kWh) pour chaque jour de la semaine.
+
+    Returns:
+        Tableau 7 x 24 (lignes : lundi à dimanche, colonnes : heures 0 à 23),
+        ``NaN`` pour un jour de semaine absent des données.
+    """
+    frame = _complete(measurements)
+    hourly = frame.groupby(["day", "weekday", "hour"])[USAGE].sum().reset_index()
+    table = hourly.groupby(["weekday", "hour"])[USAGE].mean().unstack("hour")
+    return table.reindex(index=range(7), columns=range(24))
+
+
+@dataclass(frozen=True)
+class WeekSplit:
+    """Énergie moyenne par jour, jours ouvrés contre week-end."""
+
+    weekday_kwh: float | None
+    weekend_kwh: float | None
+    weekday_days: int
+    weekend_days: int
+
+
+def week_split(measurements: pd.DataFrame) -> WeekSplit:
+    """Moyenne d'énergie par jour ouvré (lun.-ven.) et par jour de week-end."""
+    frame = _complete(measurements)
+    daily = frame.groupby(["day", "weekday"])[USAGE].sum().reset_index()
+    weekend = daily["weekday"] >= 5
+    return WeekSplit(
+        float(daily.loc[~weekend, USAGE].mean()) if (~weekend).any() else None,
+        float(daily.loc[weekend, USAGE].mean()) if weekend.any() else None,
+        int((~weekend).sum()),
+        int(weekend.sum()),
+    )
+
+
+def week_profiles(measurements: pd.DataFrame) -> pd.DataFrame:
+    """Profil moyen d'une journée (kWh / 15 min) : ouvrée et week-end.
+
+    Returns:
+        Colonnes ``hour`` (0-23), ``semaine`` et ``weekend`` (``NaN`` si absent).
+    """
+    frame = _complete(measurements)
+    weekend = frame["weekday"] >= 5
+    result = pd.DataFrame({"hour": range(24)})
+    for name, mask in (("semaine", ~weekend), ("weekend", weekend)):
+        means = frame[mask].groupby("hour")[USAGE].mean()
+        result[name] = result["hour"].map(means)
+    return result
+
+
+def night_base(measurements: pd.DataFrame) -> float | None:
+    """Consommation moyenne de veille (0 h-6 h), en kWh / 15 min."""
+    frame = _complete(measurements)
+    night = frame[frame["hour"].between(NIGHT_HOURS[0], NIGHT_HOURS[1] - 1)]
+    return float(night[USAGE].mean()) if not night.empty else None
+
+
+def load_type_shares(measurements: pd.DataFrame) -> pd.DataFrame | None:
+    """Part du temps et de l'énergie par type de charge.
+
+    Returns:
+        Colonnes ``label``, ``energy_kwh``, ``energy_share`` et ``time_share``
+        (en %), de la charge légère à la maximale ; ``None`` si le fichier ne
+        contient pas le type de charge.
+    """
+    if LOAD_TYPE not in measurements.columns:
+        return None
+    grouped = measurements.groupby(LOAD_TYPE)[USAGE].agg(["sum", "size"])
+    grouped = grouped.reindex([k for k in LOAD_LABELS if k in grouped.index])
+    total_energy = float(grouped["sum"].sum())
+    energy_share = (
+        100 * grouped["sum"] / total_energy if total_energy > 0 else grouped["sum"] * 0
+    )
+    return pd.DataFrame(
+        {
+            "label": [LOAD_LABELS[k] for k in grouped.index],
+            "energy_kwh": grouped["sum"].to_numpy(),
+            "energy_share": energy_share.to_numpy(),
+            "time_share": (100 * grouped["size"] / grouped["size"].sum()).to_numpy(),
+        }
+    )

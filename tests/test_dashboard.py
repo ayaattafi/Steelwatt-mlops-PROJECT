@@ -30,12 +30,17 @@ from analyses import (
     last_hours,
     largest_gaps,
     latest_reading,
+    load_type_shares,
+    night_base,
     peak,
     period_label,
     recent_accuracy,
     to_export,
     usual_peak_hour,
     variation,
+    week_profiles,
+    week_split,
+    weekday_hour_heatmap,
 )
 from api_client import ApiClient
 from components import Card, card_html, friendly_error
@@ -537,3 +542,72 @@ def test_day_page_when_service_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _value(cards["Énergie réelle"]) != "—"
     assert _value(cards["Erreur moyenne (MAE)"]) == "—"
     assert "ne répond pas" in app.main.warning[0].value
+
+
+# --- Page Analyse --------------------------------------------------------------
+
+
+def _two_days(monday: float, sunday: float) -> pd.DataFrame:
+    """Un lundi et un dimanche complets à consommation constante."""
+    frame = pd.concat(
+        [
+            _measures([monday] * 96),  # 2018-01-01 : lundi
+            _measures([sunday] * 96).assign(
+                timestamp=lambda d: d["timestamp"] + pd.Timedelta(days=6)
+            ),
+        ],
+        ignore_index=True,
+    )
+    return frame
+
+
+def test_heatmap_and_week_split() -> None:
+    """Énergie par heure et jour de semaine ; moyenne ouvré / week-end."""
+    data = _two_days(monday=2.0, sunday=1.0)
+    table = weekday_hour_heatmap(data)
+    assert table.shape == (7, 24)
+    assert table.loc[0, 9] == pytest.approx(8.0)  # 4 quarts d'heure x 2 kWh
+    assert table.loc[6, 9] == pytest.approx(4.0)
+    assert table.loc[2].isna().all()  # aucun mercredi
+    split = week_split(data)
+    assert (split.weekday_kwh, split.weekend_kwh) == (192.0, 96.0)
+    assert (split.weekday_days, split.weekend_days) == (1, 1)
+    profiles = week_profiles(data)
+    assert profiles["semaine"].tolist() == [2.0] * 24
+    assert profiles["weekend"].tolist() == [1.0] * 24
+    assert night_base(data) == pytest.approx(1.5)
+
+
+def test_partial_days_are_ignored() -> None:
+    """Jours incomplets exclus ; aucune moyenne inventée."""
+    data = _measures([5.0] * 50)
+    assert week_split(data).weekday_kwh is None
+    assert night_base(data) is None
+    assert weekday_hour_heatmap(data).isna().all().all()
+
+
+def test_load_type_shares(example: pd.DataFrame) -> None:
+    """Parts du temps et de l'énergie ; absentes sans la colonne."""
+    shares = load_type_shares(example)
+    assert shares["label"].tolist() == [
+        "Charge légère",
+        "Charge moyenne",
+        "Charge maximale",
+    ]
+    assert shares["time_share"].sum() == pytest.approx(100.0)
+    assert shares["energy_share"].sum() == pytest.approx(100.0)
+    assert load_type_shares(example.drop(columns=LOAD_TYPE)) is None
+
+
+def test_analysis_page_needs_no_forecast(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Analyse : chiffres réels même service arrêté, aucun avertissement."""
+    app = _app(monkeypatch)
+    app.run()
+    app.switch_page("views/analyse.py").run()
+    assert not app.exception
+    cards = _cards(app)
+    assert _value(cards["Jour ouvré moyen"]) == "3\u202f146"
+    assert _value(cards["Jour de week-end moyen"]) == "766"
+    assert "−76 %" in cards["Jour de week-end moyen"]
+    assert not app.main.warning
+    assert len(app.main.get("plotly_chart")) == 3
