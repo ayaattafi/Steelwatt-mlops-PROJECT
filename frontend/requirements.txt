@@ -1,0 +1,4 @@
+# Dépendances du front Streamlit (indépendantes du modèle : ni torch, ni xgboost).
+streamlit==1.69.0
+httpx==0.28.1
+pandas==3.1.0

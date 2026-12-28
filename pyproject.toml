@@ -55,7 +55,7 @@ target-version = ["py311"]
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "frontend"]
 addopts = "-ra --strict-markers"
 
 [tool.coverage.run]
