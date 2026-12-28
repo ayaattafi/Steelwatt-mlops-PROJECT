@@ -97,8 +97,13 @@ stages:
       size: 251459
   train:
     cmd: python -m steelwatt.models.train --data-dir data/processed --model 
-      models/model.joblib --report reports/train_metrics.json
+      models/model.joblib --report reports/train_metrics.json --comparison 
+      reports/model_comparison.md --figures-dir reports/figures
     deps:
+    - path: data/processed/prod.parquet
+      hash: md5
+      md5: 2946bcc28fb355c981d5d4078c1afb81
+      size: 261172
     - path: data/processed/train.parquet
       hash: md5
       md5: 5c61f69a60fc807cfc09656b7b06142c
@@ -113,9 +118,9 @@ stages:
       size: 6368
     - path: src/steelwatt/models
       hash: md5
-      md5: bfbdc72b44c5e3bec1244d815e4a070c.dir
-      size: 20308
-      nfiles: 6
+      md5: 23e81994447946781709de758900a2ac.dir
+      size: 53353
+      nfiles: 10
     params:
       params.yaml:
         features:
@@ -130,6 +135,8 @@ stages:
           random_state: 42
           experiment_name: steelwatt-forecast
           registered_model_name: steelwatt-forecaster
+          selection_metric: rmse
+          mape_min_kwh: 5.0
           models:
             ridge:
               alpha: 1.0
@@ -143,15 +150,42 @@ stages:
               max_depth: 6
               subsample: 0.8
               colsample_bytree: 0.8
+            arima_fourier:
+              order:
+              - 2
+              - 0
+              - 1
+              daily_order: 4
+              weekly_order: 3
+              context: 672
+              maxiter: 50
+            lstm:
+              window: 96
+              hidden_size: 64
+              num_layers: 1
+              dropout: 0.0
+              learning_rate: 0.001
+              batch_size: 256
+              max_epochs: 50
+              patience: 5
+              validation_fraction: 0.1
     outs:
     - path: models/model.joblib
       hash: md5
       md5: 8359bfad882571f7bfa61bbd4a8a157d
       size: 1762164
+    - path: reports/figures/lstm_loss.png
+      hash: md5
+      md5: 9cedbc5f384928a7e34ccbaca0a1dd63
+      size: 34258
+    - path: reports/model_comparison.md
+      hash: md5
+      md5: 519dd4b293ca7fdc8fe35a9d766db930
+      size: 1052
     - path: reports/train_metrics.json
       hash: md5
-      md5: 9f2c9f085daa63768a14ca72da59c0a9
-      size: 750
+      md5: 4e3b41c975e4a7f3a0d8be9d98a0cd11
+      size: 3116
   evaluate:
     cmd: python -m steelwatt.models.evaluate --data-dir data/processed --model 
       models/model.joblib --metrics reports/metrics.json --plot 
@@ -161,6 +195,10 @@ stages:
       hash: md5
       md5: 2946bcc28fb355c981d5d4078c1afb81
       size: 261172
+    - path: data/processed/train.parquet
+      hash: md5
+      md5: 5c61f69a60fc807cfc09656b7b06142c
+      size: 897031
     - path: data/processed/val.parquet
       hash: md5
       md5: b90e3af117a4e5b6b4af81232795e5a9
@@ -169,14 +207,11 @@ stages:
       hash: md5
       md5: 8359bfad882571f7bfa61bbd4a8a157d
       size: 1762164
-    - path: src/steelwatt/models/evaluate.py
+    - path: src/steelwatt/models
       hash: md5
-      md5: d016ffb660696d3beb78fd7305e4d3c4
-      size: 5714
-    - path: src/steelwatt/models/metrics.py
-      hash: md5
-      md5: ae25e7848702c27936f1f2c8a3f07adb
-      size: 1041
+      md5: 23e81994447946781709de758900a2ac.dir
+      size: 53353
+      nfiles: 10
     outs:
     - path: reports/figures/pred_vs_actual.png
       hash: md5
@@ -184,5 +219,5 @@ stages:
       size: 130814
     - path: reports/metrics.json
       hash: md5
-      md5: 6146c42aa9fd8f54230ccf63154e287d
-      size: 439
+      md5: 093e019bf061df55aa4f9c9abe587d8c
+      size: 501

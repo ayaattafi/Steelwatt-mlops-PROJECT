@@ -54,18 +54,26 @@ stages:
       --data-dir data/processed
       --model models/model.joblib
       --report reports/train_metrics.json
+      --comparison reports/model_comparison.md
+      --figures-dir reports/figures
     deps:
       - src/steelwatt/models
       - src/steelwatt/features/build.py
       - data/processed/train.parquet
       - data/processed/val.parquet
+      - data/processed/prod.parquet
     params:
       - features
       - train
     outs:
       - models/model.joblib
+      - reports/model_comparison.md:
+          cache: false
     metrics:
       - reports/train_metrics.json:
+          cache: false
+    plots:
+      - reports/figures/lstm_loss.png:
           cache: false
 
   evaluate:
@@ -76,9 +84,9 @@ stages:
       --metrics reports/metrics.json
       --plot reports/figures/pred_vs_actual.png
     deps:
-      - src/steelwatt/models/evaluate.py
-      - src/steelwatt/models/metrics.py
+      - src/steelwatt/models
       - models/model.joblib
+      - data/processed/train.parquet
       - data/processed/val.parquet
       - data/processed/prod.parquet
     metrics:

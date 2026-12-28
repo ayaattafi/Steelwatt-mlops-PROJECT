@@ -1,4 +1,9 @@
-"""Construction des pipelines scikit-learn des modèles comparés."""
+"""Construction des modèles comparés.
+
+* Modèles tabulaires (pipelines scikit-learn) : une ligne de features suffit.
+* Modèles de séries temporelles (ARIMA-Fourier, LSTM) : ils lisent eux-mêmes
+  la suite des observations passées (voir ``steelwatt.models.context``).
+"""
 
 from __future__ import annotations
 
@@ -12,8 +17,17 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from xgboost import XGBRegressor
 
 from steelwatt.models.baselines import PersistenceRegressor
+from steelwatt.models.sequence import LSTMForecaster
+from steelwatt.models.statistical import ArimaFourierForecaster
 
-MODEL_NAMES: tuple[str, ...] = ("persistence", "ridge", "random_forest", "xgboost")
+TABULAR_MODEL_NAMES: tuple[str, ...] = (
+    "persistence",
+    "ridge",
+    "random_forest",
+    "xgboost",
+)
+SEQUENCE_MODEL_NAMES: tuple[str, ...] = ("arima_fourier", "lstm")
+MODEL_NAMES: tuple[str, ...] = TABULAR_MODEL_NAMES + SEQUENCE_MODEL_NAMES
 
 
 def _preprocessor(
@@ -43,8 +57,8 @@ def build_model(
     categorical: list[str],
     hyperparams: dict[str, Any],
     random_state: int,
-) -> Pipeline:
-    """Construit le pipeline d'un modèle.
+) -> Any:
+    """Construit un modèle non entraîné.
 
     Args:
         name: Nom du modèle, parmi ``MODEL_NAMES``.
@@ -54,11 +68,16 @@ def build_model(
         random_state: Graine aléatoire.
 
     Returns:
-        Un pipeline scikit-learn non entraîné.
+        Un pipeline scikit-learn (modèles tabulaires) ou un prévisionniste de
+        séries temporelles, qui s'entraîne sur les lignes complètes du train.
 
     Raises:
         ValueError: Si le nom de modèle est inconnu.
     """
+    if name == "arima_fourier":
+        return ArimaFourierForecaster(**hyperparams)
+    if name == "lstm":
+        return LSTMForecaster(**hyperparams, random_state=random_state)
     if name == "persistence":
         return Pipeline([("model", PersistenceRegressor())])
     if name == "ridge":

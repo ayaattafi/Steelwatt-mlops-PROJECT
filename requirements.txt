@@ -16,6 +16,11 @@ mlflow==3.17.2
 skops==0.16.0
 joblib==1.6.0
 matplotlib==3.11.2
+# Séries temporelles : ARIMA (statsmodels) et LSTM (PyTorch).
+# Torch CPU (sans GPU, bien plus léger) : l'installer d'abord avec
+#   pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
+statsmodels==0.15.0
+torch==2.16.0
 # Serving
 fastapi==0.150.0
 uvicorn==0.54.0
