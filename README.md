@@ -62,7 +62,7 @@ le test ne sert qu'à mesurer. MAPE calculée sur les intervalles > 5 kWh.
 | Modèle | Type | RMSE val. | MAE val. | R² val. | MAPE val. | RMSE test | R² test |
 |---|---|---|---|---|---|---|---|
 | **XGBoost (champion)** | tabulaire | **13,11** | **6,59** | **0,824** | 32,3 % | **11,99** | **0,852** |
-| LSTM (PyTorch) | série temporelle | 13,57 | 6,96 | 0,811 | 36,2 % | 12,85 | 0,830 |
+| LSTM (PyTorch) | série temporelle | 13,55 | 6,96 | 0,811 | 36,2 % | 12,83 | 0,830 |
 | Random Forest | tabulaire | 13,79 | 6,74 | 0,805 | 37,6 % | 13,77 | 0,804 |
 | ARIMA + Fourier | série temporelle | 20,27 | 13,98 | 0,578 | 70,5 % | 19,56 | 0,605 |
 | Ridge | tabulaire | 22,41 | 13,95 | 0,484 | 77,5 % | 22,34 | 0,485 |

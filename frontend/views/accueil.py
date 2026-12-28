@@ -1,8 +1,4 @@
-"""Page « Accueil » : la situation de l'usine en un coup d'œil.
-
-Toutes les prévisions viennent du service de prévision ; les autres chiffres
-sont calculés sur les mesures réelles.
-"""
+"""Page « Accueil » : la situation de l'usine en un coup d'œil."""
 
 from __future__ import annotations
 
@@ -26,62 +22,54 @@ from components import NO_DATA, Card, Fact
 from ui import number, require_measurements
 
 UNIT = "kWh / 15 min"
-WINDOW_STEPS = 96  # 24 h au pas de 15 min
+WINDOW_HOURS = 24
 
 measurements = require_measurements()
 state = services.service_state()
 components.banner("Accueil", measurements, state.online, state.horizon)
 
 now = latest_reading(measurements)
-top = peak(measurements, hours=24)
+top = peak(measurements, hours=WINDOW_HOURS)
+forecast = services.recent_forecasts(measurements, state, WINDOW_HOURS)
+frame = forecast.frame
+title = f"Prévision à {state.horizon}" if state.horizon else "Prévision"
 
-# Prévisions dont l'instant prévu couvre les dernières 24 h et l'heure à venir :
-# on n'envoie que les mesures nécessaires (passé requis + fenêtre + horizon).
-forecast = None
-if state.online and state.required:
-    horizon_steps = int(state.info.data["horizon_minutes"]) // 15
-    sent = WINDOW_STEPS + horizon_steps + state.required - 1
-    with st.spinner("Calcul des prévisions…"):
-        forecast = services.forecasts(measurements.tail(sent), state.required)
-
-latest = None
-if forecast is not None and forecast.ok and not forecast.frame.empty:
-    latest = forecast.frame.iloc[-1]
-
-title_horizon = f"Prévision à {state.horizon}" if state.horizon else "Prévision"
-if latest is not None:
-    change = variation(now.value, float(latest["prediction_kwh"]))
+if frame.empty:
     forecast_card = Card(
-        title_horizon,
-        number(float(latest["prediction_kwh"])),
-        UNIT,
-        f"Pour {latest['target_timestamp']:%H:%M} le "
-        f"{latest['target_timestamp']:%d/%m}",
-        accent=style.FORECAST,
-    )
-    trend = "hausse" if change.delta_kwh > 0 else "baisse"
-    change_card = Card(
-        "Variation prévue",
-        (
-            f"{number(change.delta_pct, 0, sign=True)} %"
-            if change.delta_pct is not None
-            else number(change.delta_kwh, sign=True)
-        ),
-        "" if change.delta_pct is not None else "kWh",
-        (
-            f"{number(change.delta_kwh, sign=True)} kWh · {trend}"
-            if change.delta_pct is not None
-            else "% non calculé : consommation actuelle quasi nulle"
-        ),
-        accent=style.FORECAST,
-    )
-else:
-    forecast_card = Card(
-        title_horizon, NO_DATA, foot="Prévision indisponible", accent=style.ALERT
+        title, NO_DATA, foot="Prévision indisponible", accent=style.ALERT
     )
     change_card = Card(
         "Variation prévue", NO_DATA, foot="Nécessite la prévision", accent=style.ALERT
     )
+else:
+    latest = frame.iloc[-1]
+    value = float(latest["prediction_kwh"])
+    target = latest["target_timestamp"]
+    change = variation(now.value, value)
+    forecast_card = Card(
+        title,
+        number(value),
+        UNIT,
+        f"Pour {target:%H:%M} le {target:%d/%m}",
+        accent=style.FORECAST,
+    )
+    if change.delta_pct is None:
+        change_card = Card(
+            "Variation prévue",
+            number(change.delta_kwh, sign=True),
+            "kWh",
+            "% non calculé : consommation actuelle quasi nulle",
+            accent=style.FORECAST,
+        )
+    else:
+        trend = "hausse" if change.delta_kwh > 0 else "baisse"
+        change_card = Card(
+            "Variation prévue",
+            f"{number(change.delta_pct, 0, sign=True)} %",
+            "",
+            f"{number(change.delta_kwh, sign=True)} kWh · {trend}",
+            accent=style.FORECAST,
+        )
 
 components.cards(
     [
@@ -103,25 +91,10 @@ components.cards(
         ),
     ]
 )
-
-if forecast is not None and not forecast.ok:
-    st.warning(
-        components.friendly_error(forecast.error.error, forecast.error.status_code),
-        icon=":material/warning:",
-    )
-elif not state.online:
-    st.warning(
-        (
-            components.friendly_error(state.info.error, state.info.status_code)
-            if not state.info.ok
-            else "Le service de prévision est démarré, mais aucun modèle n'est chargé."
-        ),
-        icon=":material/warning:",
-    )
+components.service_warning(state, forecast)
 
 st.write("")
-frame = forecast.frame if forecast is not None else services.EMPTY_FORECASTS
-window = last_hours(measurements, 24)
+window = last_hours(measurements, WINDOW_HOURS)
 with st.container(border=True):
     st.markdown("### Dernières 24 heures")
     st.plotly_chart(
@@ -137,19 +110,19 @@ with st.container(border=True):
 left, right = st.columns(2)
 with left.container(border=True, height="stretch"):
     st.markdown("### Constats")
-    comparison = energy_vs_previous(measurements, hours=24)
-    if comparison.change_pct is not None:
+    comparison = energy_vs_previous(measurements, hours=WINDOW_HOURS)
+    if comparison.change_pct is None:
+        energy_text = (
+            f"{number(comparison.current_kwh, 0)} kWh consommés "
+            "(pas assez d'historique pour comparer)."
+        )
+    else:
         energy_text = (
             f"{number(comparison.current_kwh, 0)} kWh consommés, soit "
             f"{number(comparison.change_pct, 0, sign=True)} % par rapport "
             "aux 24 h précédentes."
         )
-    else:
-        energy_text = (
-            f"{number(comparison.current_kwh, 0)} kWh consommés "
-            "(pas assez d'historique pour comparer)."
-        )
-    accuracy = recent_accuracy(measurements, frame, hours=24)
+    accuracy = recent_accuracy(measurements, frame, hours=WINDOW_HOURS)
     accuracy_text = (
         f"Écart moyen de {number(accuracy.mae_kwh)} kWh par quart d'heure entre "
         f"prévu et réel ({accuracy.points} points comparés)."
@@ -178,8 +151,4 @@ with right.container(border=True, height="stretch"):
         charts.daily_energy(days), width="stretch", config=charts.PLOTLY_CONFIG
     )
     if not days["complete"].all():
-        st.markdown(
-            '<span class="sw-note">Barres claires : journée incomplète dans '
-            "les données.</span>",
-            unsafe_allow_html=True,
-        )
+        components.note("Barres claires : journée incomplète dans les données.")

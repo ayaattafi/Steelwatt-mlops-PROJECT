@@ -46,6 +46,10 @@ def pushgateway_url() -> str:
     return os.environ.get("PUSHGATEWAY_URL", "http://localhost:9091")
 
 
+def api_client() -> httpx.Client:
+    return httpx.Client(base_url=api_url(), timeout=60)
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
@@ -53,7 +57,7 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 
 @task(retries=2, retry_delay_seconds=15)
 def produce_day(cfg: dict[str, Any], intensity: str) -> str:
-    with httpx.Client(base_url=api_url(), timeout=60) as client:
+    with api_client() as client:
         return str(
             run_production_day(DATA_DIR, Path(cfg["production_dir"]), client, intensity)
         )
@@ -77,16 +81,20 @@ def analyse(cfg: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
 @task
 def publish(report: dict[str, Any], retraining: bool) -> None:
     registry = CollectorRegistry()
-    Gauge("steelwatt_drift_share", "Part des features en dérive.", registry=registry).set(
-        report["drift_share"]
-    )
-    Gauge("steelwatt_rolling_mae_kwh", "MAE sur la fenêtre récente.", registry=registry).set(
-        report.get("mae", float("nan"))
-    )
     Gauge(
-        "steelwatt_retraining_triggered", "1 si un réentraînement est lancé.", registry=registry
+        "steelwatt_drift_share", "Part des features en dérive.", registry=registry
+    ).set(report["drift_share"])
+    Gauge(
+        "steelwatt_rolling_mae_kwh", "MAE sur la fenêtre récente.", registry=registry
+    ).set(report.get("mae", float("nan")))
+    Gauge(
+        "steelwatt_retraining_triggered",
+        "1 si un réentraînement est lancé.",
+        registry=registry,
     ).set(int(retraining))
-    feature_psi = Gauge("steelwatt_feature_psi", "PSI par feature.", ["feature"], registry=registry)
+    feature_psi = Gauge(
+        "steelwatt_feature_psi", "PSI par feature.", ["feature"], registry=registry
+    )
     for name, result in report["features"].items():
         if "psi" in result:
             feature_psi.labels(name).set(result["psi"])

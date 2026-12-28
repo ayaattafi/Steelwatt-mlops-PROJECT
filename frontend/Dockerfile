@@ -1,11 +1,6 @@
 # syntax=docker/dockerfile:1
-# Image du front Streamlit : indépendante du modèle (ni scikit-learn, ni
-# XGBoost, ni PyTorch). Elle ne fait qu'appeler l'API désignée par API_URL.
-#
-#   docker build -t steelwatt-front frontend
-#   docker run -p 8501:8501 -e API_URL=http://<adresse-api>:8000 steelwatt-front
+# Image du front Streamlit : docker build -t steelwatt-front frontend
 
-# ---- Étape 1 : construction -------------------------------------------------
 FROM python:3.11-slim AS builder
 ENV PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -16,14 +11,13 @@ ENV PATH="/opt/venv/bin:$PATH"
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install -r /tmp/requirements.txt
 
-# ---- Étape 2 : exécution ----------------------------------------------------
 FROM python:3.11-slim AS runtime
 RUN groupadd --system --gid 10001 steelwatt \
  && useradd --system --uid 10001 --gid steelwatt --create-home steelwatt
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    API_URL=http://api:8000 \
+    API_URL=http://nginx:80 \
     STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 COPY --from=builder /opt/venv /opt/venv
 WORKDIR /app

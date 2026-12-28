@@ -1,9 +1,4 @@
-"""Page « Coût et CO2 » : estimations à partir des hypothèses saisies.
-
-Coût = énergie réelle x prix de la plage horaire ; CO2 = énergie x facteur.
-Les valeurs par défaut ne sont que des exemples à remplacer : tout chiffre
-affiché ici est une estimation, pas une facture.
-"""
+"""Page « Coût et CO2 » : estimations à partir des tarifs et du facteur saisis."""
 
 from __future__ import annotations
 
@@ -30,7 +25,7 @@ CURRENCIES = ("€", "DT", "$")
 EXAMPLE_PEAK_PRICE = 0.20
 EXAMPLE_OFFPEAK_PRICE = 0.12
 EXAMPLE_PEAK_HOURS = (8, 20)
-EXAMPLE_CO2_FACTOR = 0.45  # kg CO2e / kWh, ordre de grandeur d'un réseau mixte
+EXAMPLE_CO2_FACTOR = 0.45
 
 measurements = require_measurements()
 state = services.service_state()
@@ -72,27 +67,43 @@ with st.container(border=True):
         format="%.3f",
         key="cost_co2_factor",
     )
-    st.markdown(
-        '<span class="sw-note">Valeurs d\'exemple : remplacez-les par celles de '
-        "votre contrat et de votre fournisseur. Tous les montants de cette page "
-        "sont des <b>estimations</b>, pas une facture.</span>",
-        unsafe_allow_html=True,
+    components.note(
+        "Valeurs d'exemple : remplacez-les par celles de votre contrat et de votre "
+        "fournisseur. Tous les montants de cette page sont des <b>estimations</b>, "
+        "pas une facture."
     )
 
 tariff = Tariff(peak_price, offpeak_price, peak_start, peak_end)
 detail = costs(measurements, tariff)
 days = daily_costs(measurements, tariff)
-full_days = days[days["complete"]]
+weekday_days = days[days["complete"] & (days["day"].dt.day_of_week < 5)]
 total_cost = float(detail["cost"].sum())
 total_kwh = energy(measurements)
-peak_cost_share = (
-    100 * detail.loc[detail["peak"], "cost"].sum() / total_cost if total_cost else None
-)
-peak_energy_share = (
-    100 * detail.loc[detail["peak"], "kwh"].sum() / total_kwh if total_kwh else None
-)
-weekday_days = full_days[full_days["day"].dt.day_of_week < 5]
 tonnes = emissions_tonnes(total_kwh, factor)
+
+if weekday_days.empty:
+    weekday_card = Card("Jour ouvré moyen", NO_DATA, foot="Aucun jour ouvré complet")
+else:
+    weekday_card = Card(
+        "Jour ouvré moyen",
+        number(float(weekday_days["total"].mean()), 0),
+        f"{currency} / jour",
+        f"Moyenne sur {len(weekday_days)} jours · estimation",
+        accent=style.ACTUAL,
+    )
+if total_cost and total_kwh:
+    peak_cost_share = 100 * detail.loc[detail["peak"], "cost"].sum() / total_cost
+    peak_energy_share = 100 * detail.loc[detail["peak"], "kwh"].sum() / total_kwh
+    peak_card = Card(
+        "Part en heures pleines",
+        number(peak_cost_share, 0),
+        "% du coût",
+        f"{number(peak_energy_share, 0)} % de l'énergie "
+        f"({peak_start}\u00a0h–{peak_end}\u00a0h)",
+        accent=style.ACTUAL,
+    )
+else:
+    peak_card = Card("Part en heures pleines", NO_DATA, foot="Aucune consommation")
 
 components.cards(
     [
@@ -103,33 +114,8 @@ components.cards(
             f"{len(complete_days(measurements))} jours complets · estimation",
             accent=style.ACTUAL,
         ),
-        Card(
-            "Jour ouvré moyen",
-            (
-                number(float(weekday_days["total"].mean()), 0)
-                if not weekday_days.empty
-                else NO_DATA
-            ),
-            f"{currency} / jour" if not weekday_days.empty else "",
-            (
-                f"Moyenne sur {len(weekday_days)} jours · estimation"
-                if not weekday_days.empty
-                else "Aucun jour ouvré complet"
-            ),
-            accent=style.ACTUAL,
-        ),
-        Card(
-            "Part en heures pleines",
-            number(peak_cost_share, 0) if peak_cost_share is not None else NO_DATA,
-            "% du coût" if peak_cost_share is not None else "",
-            (
-                f"{number(peak_energy_share, 0)} % de l'énergie "
-                f"({peak_start}\u00a0h–{peak_end}\u00a0h)"
-                if peak_energy_share is not None
-                else "Aucune consommation"
-            ),
-            accent=style.ACTUAL,
-        ),
+        weekday_card,
+        peak_card,
         Card(
             "CO2 estimé",
             number(tonnes, 1),
@@ -147,10 +133,9 @@ with st.container(border=True):
         charts.daily_cost(days, currency), width="stretch", config=charts.PLOTLY_CONFIG
     )
     if not days["complete"].all():
-        st.markdown(
-            '<span class="sw-note">Le premier et le dernier jour du fichier sont '
-            "incomplets : leur coût est partiel.</span>",
-            unsafe_allow_html=True,
+        components.note(
+            "Le premier et le dernier jour du fichier sont incomplets : "
+            "leur coût est partiel."
         )
 
 left, right = st.columns(2)
@@ -158,10 +143,7 @@ with left.container(border=True, height="stretch"):
     st.markdown("### Les heures les plus chères")
     top = costliest_hours(measurements, tariff)
     if top.empty:
-        st.markdown(
-            '<p class="sw-note">Aucune journée complète à analyser.</p>',
-            unsafe_allow_html=True,
-        )
+        components.note("Aucune journée complète à analyser.")
     else:
         components.table(
             ["Heure", "Énergie moyenne", "Coût moyen", "Plage"],
@@ -176,10 +158,9 @@ with left.container(border=True, height="stretch"):
             ],
             colors=["", style.ACTUAL, "", style.MUTED],
         )
-        st.markdown(
-            '<p class="sw-note">Moyenne sur les jours complets ; décaler une '
-            "production vers les heures creuses réduit le coût.</p>",
-            unsafe_allow_html=True,
+        components.note(
+            "Moyenne sur les jours complets ; décaler une production vers les "
+            "heures creuses réduit le coût."
         )
 
 with right.container(border=True, height="stretch"):

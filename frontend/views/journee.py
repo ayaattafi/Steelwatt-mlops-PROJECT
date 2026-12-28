@@ -1,8 +1,4 @@
-"""Page « Journée » : prévu contre réel sur un jour choisi.
-
-Les prévisions viennent du service de prévision ; les écarts (MAE, RMSE) sont
-calculés ici, seulement sur les quarts d'heure qui ont une prévision.
-"""
+"""Page « Journée » : prévu contre réel sur un jour choisi."""
 
 from __future__ import annotations
 
@@ -39,32 +35,19 @@ if not days:
 
 choice, _, export = st.columns([1, 2, 1], vertical_alignment="bottom")
 day = choice.selectbox(
-    "Jour analysé",
-    days,
-    index=len(days) - 1,
-    format_func=day_label,
-    key="journee_day",
+    "Jour analysé", days, index=len(days) - 1, format_func=day_label, key="journee_day"
 )
 
-forecast = None
-if state.online and state.required:
+forecast = services.NO_FORECASTS
+if state.online:
     first, last = day_positions(measurements, day)
     with st.spinner("Calcul des prévisions du jour…"):
         forecast = services.forecasts_for_targets(
-            measurements,
-            first,
-            last,
-            state.required,
-            int(state.info.data["horizon_minutes"]) // 15,
+            measurements, first, last, state.required, state.horizon_steps
         )
-frame = (
-    forecast.frame if forecast is not None and forecast.ok else services.EMPTY_FORECASTS
-)
-comparison = day_comparison(measurements, frame, day)
+comparison = day_comparison(measurements, forecast.frame, day)
 known = comparison.dropna(subset=["prevu"])
-metrics = error_metrics(
-    known.rename(columns={"timestamp": "instant"})[["instant", "prevu", "reel"]]
-)
+metrics = error_metrics(known)
 
 export.download_button(
     "Exporter en CSV",
@@ -75,17 +58,24 @@ export.download_button(
     width="stretch",
 )
 
-real_kwh = float(comparison["reel"].sum())
 cards = [
     Card(
         "Énergie réelle",
-        number(real_kwh, 0),
+        number(float(comparison["reel"].sum()), 0),
         "kWh",
         f"Mesures réelles du {day:%d/%m}",
         accent=style.ACTUAL,
     )
 ]
-if metrics is not None:
+if metrics is None:
+    cards += [
+        Card(
+            "Énergie prévue", NO_DATA, foot="Prévision indisponible", accent=style.ALERT
+        ),
+        Card("Erreur moyenne (MAE)", NO_DATA, foot="Nécessite la prévision"),
+        Card("Erreur quadratique (RMSE)", NO_DATA, foot="Nécessite la prévision"),
+    ]
+else:
     predicted_kwh = float(known["prevu"].sum())
     compared_real = float(known["reel"].sum())
     if compared_real > 0:
@@ -117,31 +107,9 @@ if metrics is not None:
             accent=style.FORECAST,
         ),
     ]
-else:
-    cards += [
-        Card(
-            "Énergie prévue", NO_DATA, foot="Prévision indisponible", accent=style.ALERT
-        ),
-        Card("Erreur moyenne (MAE)", NO_DATA, foot="Nécessite la prévision"),
-        Card("Erreur quadratique (RMSE)", NO_DATA, foot="Nécessite la prévision"),
-    ]
 components.cards(cards)
-
-if forecast is not None and not forecast.ok:
-    st.warning(
-        components.friendly_error(forecast.error.error, forecast.error.status_code),
-        icon=":material/warning:",
-    )
-elif not state.online:
-    st.warning(
-        (
-            components.friendly_error(state.info.error, state.info.status_code)
-            if not state.info.ok
-            else "Le service de prévision est démarré, mais aucun modèle n'est chargé."
-        ),
-        icon=":material/warning:",
-    )
-elif metrics is None:
+components.service_warning(state, forecast)
+if state.online and forecast.ok and metrics is None:
     st.info("Pas assez de mesures avant ce jour pour le prévoir.")
 
 st.write("")
@@ -157,9 +125,7 @@ left, right = st.columns(2)
 with left.container(border=True, height="stretch"):
     st.markdown("### Erreur moyenne par heure")
     if known.empty:
-        st.markdown(
-            '<p class="sw-note">Prévision indisponible.</p>', unsafe_allow_html=True
-        )
+        components.note("Prévision indisponible.")
     else:
         st.plotly_chart(
             charts.hourly_errors(errors_by_hour(comparison)),
@@ -170,9 +136,7 @@ with left.container(border=True, height="stretch"):
 with right.container(border=True, height="stretch"):
     st.markdown("### Les 5 plus gros écarts")
     if known.empty:
-        st.markdown(
-            '<p class="sw-note">Prévision indisponible.</p>', unsafe_allow_html=True
-        )
+        components.note("Prévision indisponible.")
     else:
         components.table(
             ["Quart d'heure", "Réel", "Prévu", "Écart"],
@@ -187,7 +151,4 @@ with right.container(border=True, height="stretch"):
             ],
             colors=["", style.ACTUAL, style.FORECAST, ""],
         )
-        st.markdown(
-            '<p class="sw-note">Écart positif : la prévision était trop haute.</p>',
-            unsafe_allow_html=True,
-        )
+        components.note("Écart positif : la prévision était trop haute.")

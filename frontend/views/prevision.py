@@ -1,8 +1,4 @@
-"""Page « Prévision » : la prochaine heure face au seuil d'alerte.
-
-La prévision vient uniquement du service de prévision ; le seuil est réglé
-par l'utilisateur (proposition : 90e centile des mesures réelles).
-"""
+"""Page « Prévision » : la prochaine heure face au seuil d'alerte réglable."""
 
 from __future__ import annotations
 
@@ -26,7 +22,7 @@ from components import NO_DATA, Card, Fact, Row
 from ui import number, require_measurements
 
 UNIT = "kWh / 15 min"
-HISTORY_HOURS = 24 * 7  # dépassements comptés sur 7 jours
+HISTORY_HOURS = 24 * 7
 CHART_HOURS = 12
 THRESHOLD_KEY = "alert_threshold"
 
@@ -38,22 +34,20 @@ proposed = default_threshold(measurements)
 threshold = float(st.session_state.get(THRESHOLD_KEY, proposed))
 attention = ATTENTION_RATIO * threshold
 now = latest_reading(measurements)
-
-# Prévisions des 7 derniers jours et de l'heure à venir, en un minimum d'envois.
-forecast = None
-if state.online and state.required:
-    horizon_steps = int(state.info.data["horizon_minutes"]) // 15
-    sent = HISTORY_HOURS * 4 + horizon_steps + state.required - 1
-    with st.spinner("Calcul des prévisions…"):
-        forecast = services.forecasts(measurements.tail(sent), state.required)
-frame = (
-    forecast.frame if forecast is not None and forecast.ok else services.EMPTY_FORECASTS
-)
+forecast = services.recent_forecasts(measurements, state, HISTORY_HOURS)
+frame = forecast.frame
 upcoming = frame[frame["target_timestamp"] > now.timestamp]
-latest = frame.iloc[-1] if not frame.empty else None
-
 title = f"Prévision à {state.horizon}" if state.horizon else "Prévision"
-if latest is not None:
+
+if frame.empty:
+    cards = [
+        Card(title, NO_DATA, foot="Prévision indisponible", accent=style.ALERT),
+        Card("Statut", NO_DATA, foot="Nécessite la prévision", accent=style.ALERT),
+        Card("Marge avant le seuil", NO_DATA, foot="Nécessite la prévision"),
+        Card("Maximum dans l'heure", NO_DATA, foot="Nécessite la prévision"),
+    ]
+else:
+    latest = frame.iloc[-1]
     value = float(latest["prediction_kwh"])
     level = alert_level(value, threshold)
     margin = threshold - value
@@ -88,36 +82,17 @@ if latest is not None:
             accent=style.FORECAST,
         ),
     ]
-else:
-    cards = [
-        Card(title, NO_DATA, foot="Prévision indisponible", accent=style.ALERT),
-        Card("Statut", NO_DATA, foot="Nécessite la prévision", accent=style.ALERT),
-        Card("Marge avant le seuil", NO_DATA, foot="Nécessite la prévision"),
-        Card("Maximum dans l'heure", NO_DATA, foot="Nécessite la prévision"),
-    ]
 components.cards(cards)
-
-if forecast is not None and not forecast.ok:
-    st.warning(
-        components.friendly_error(forecast.error.error, forecast.error.status_code),
-        icon=":material/warning:",
-    )
-elif not state.online:
-    st.warning(
-        (
-            components.friendly_error(state.info.error, state.info.status_code)
-            if not state.info.ok
-            else "Le service de prévision est démarré, mais aucun modèle n'est chargé."
-        ),
-        icon=":material/warning:",
-    )
+components.service_warning(state, forecast)
 
 st.write("")
 with st.container(border=True):
     st.markdown("### Prévision face au seuil d'alerte")
     left, right = st.columns([1, 2], gap="large")
     with left:
-        if latest is not None:
+        if frame.empty:
+            components.note("Jauge indisponible sans prévision.")
+        else:
             st.plotly_chart(
                 charts.gauge(
                     value, threshold, attention, components.level_color(level)
@@ -130,11 +105,6 @@ with st.container(border=True):
                 f'<p class="sw-note">{UNIT} prévus à '
                 f"{latest['target_timestamp']:%H:%M}</p>"
                 f"{components.level_pill(level)}</div>",
-                unsafe_allow_html=True,
-            )
-        else:
-            st.markdown(
-                '<p class="sw-note">Jauge indisponible sans prévision.</p>',
                 unsafe_allow_html=True,
             )
         ceiling = float(5 * math.ceil(measurements["usage_kwh"].max() * 1.2 / 5))
@@ -167,9 +137,7 @@ left, right = st.columns(2)
 with left.container(border=True, height="stretch"):
     st.markdown("### Heure à venir")
     if upcoming.empty:
-        st.markdown(
-            '<p class="sw-note">Prévision indisponible.</p>', unsafe_allow_html=True
-        )
+        components.note("Prévision indisponible.")
     else:
         components.rows(
             [

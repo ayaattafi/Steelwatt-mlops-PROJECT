@@ -1,9 +1,4 @@
-"""Client HTTP de l'API SteelWatt : le seul point de contact du front avec l'API.
-
-Le front ne charge jamais le modèle et ne calcule aucune feature : il envoie
-les mesures à l'API et affiche ses réponses. Chaque erreur (API arrêtée,
-requête refusée, modèle absent) est traduite en un message français clair.
-"""
+"""Client HTTP de l'API SteelWatt : le seul point de contact du front avec l'API."""
 
 from __future__ import annotations
 
@@ -17,7 +12,6 @@ TIMEOUT_SECONDS: float = 30.0
 START_COMMAND: str = "uvicorn steelwatt.api.main:app --port 8000"
 MAX_ERRORS_SHOWN: int = 5
 
-# Erreurs Pydantic les plus courantes -> message français.
 PYDANTIC_MESSAGES: dict[str, str] = {
     "greater_than_equal": "doit être supérieur ou égal à {ge}",
     "less_than_equal": "doit être inférieur ou égal à {le}",
@@ -34,21 +28,12 @@ PYDANTIC_MESSAGES: dict[str, str] = {
 
 
 def api_url() -> str:
-    """Adresse de l'API, lue dans la variable d'environnement ``API_URL``.
-
-    Returns:
-        L'adresse sans barre finale (par défaut ``http://localhost:8000``).
-    """
+    """Adresse de l'API, lue dans la variable d'environnement ``API_URL``."""
     return os.environ.get("API_URL", DEFAULT_API_URL).rstrip("/")
 
 
 class ApiError(Exception):
-    """Erreur d'appel à l'API, avec un message prêt à afficher.
-
-    Args:
-        message: Message en français destiné à l'utilisateur.
-        status_code: Code HTTP renvoyé (``None`` si l'API est injoignable).
-    """
+    """Erreur d'appel à l'API, avec un message français prêt à afficher."""
 
     def __init__(self, message: str, status_code: int | None = None) -> None:
         super().__init__(message)
@@ -59,25 +44,19 @@ class ApiError(Exception):
 def _location(loc: list[Any]) -> str:
     """Décrit l'endroit d'une erreur Pydantic (« Ligne 13, champ usage_kwh »)."""
     parts = []
-    for i, item in enumerate(loc):
-        if item == "observations" and i + 1 < len(loc) and isinstance(loc[i + 1], int):
-            parts.append(f"Ligne {loc[i + 1] + 1}")
-    fields = [str(x) for x in loc if isinstance(x, str) and x not in ("body",)]
-    fields = [f for f in fields if f != "observations"]
+    if "observations" in loc:
+        index = loc.index("observations") + 1
+        if index < len(loc) and isinstance(loc[index], int):
+            parts.append(f"Ligne {loc[index] + 1}")
+    skipped = ("body", "observations")
+    fields = [x for x in loc if isinstance(x, str) and x not in skipped]
     if fields:
         parts.append(f"champ {fields[-1]}")
     return ", ".join(parts)
 
 
 def format_validation_error(detail: Any) -> str:
-    """Traduit le détail d'une réponse 422 en message lisible.
-
-    Args:
-        detail: Champ ``detail`` de la réponse (texte ou liste d'erreurs Pydantic).
-
-    Returns:
-        Le message en français.
-    """
+    """Traduit le détail d'une réponse 422 en message lisible."""
     if isinstance(detail, str):
         return f"Requête refusée par l'API : {detail}"
     lines = []
@@ -86,8 +65,9 @@ def format_validation_error(detail: Any) -> str:
         if template:
             message = template.format(**err.get("ctx", {}))
         else:
-            message = str(err.get("msg", "valeur invalide"))
-            message = message.removeprefix("Value error, ")
+            message = str(err.get("msg", "valeur invalide")).removeprefix(
+                "Value error, "
+            )
         where = _location(err.get("loc", []))
         lines.append(f"{where} : {message}" if where else message)
     extra = len(detail) - MAX_ERRORS_SHOWN
@@ -97,13 +77,7 @@ def format_validation_error(detail: Any) -> str:
 
 
 class ApiClient:
-    """Appels aux routes de l'API.
-
-    Args:
-        base_url: Adresse de l'API (par défaut : variable ``API_URL``).
-        transport: Transport HTTP de remplacement (tests).
-        timeout: Délai maximum d'attente d'une réponse, en secondes.
-    """
+    """Appels aux routes de l'API."""
 
     def __init__(
         self,
@@ -123,20 +97,7 @@ class ApiClient:
         payload: dict[str, Any] | None = None,
         accepted: tuple[int, ...] = (),
     ) -> dict[str, Any]:
-        """Envoie une requête et renvoie la réponse JSON.
-
-        Args:
-            method: ``GET`` ou ``POST``.
-            path: Route de l'API.
-            payload: Corps JSON éventuel.
-            accepted: Codes d'erreur dont la réponse est quand même renvoyée.
-
-        Returns:
-            La réponse JSON.
-
-        Raises:
-            ApiError: Si l'API est injoignable ou refuse la requête.
-        """
+        """Envoie une requête et renvoie la réponse JSON, ou lève ``ApiError``."""
         try:
             response = self._client.request(method, path, json=payload)
         except httpx.TimeoutException as exc:

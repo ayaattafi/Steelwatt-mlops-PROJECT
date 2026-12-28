@@ -9,14 +9,7 @@ from steelwatt.data.validate import DATE_FORMAT
 
 
 def make_synthetic_df(n_rows: int = 8) -> pd.DataFrame:
-    """Construit un DataFrame valide qui imite le schéma du dataset brut.
-
-    Args:
-        n_rows: Nombre d'intervalles de 15 min à générer.
-
-    Returns:
-        Un DataFrame conforme à tous les contrôles de validation.
-    """
+    """Construit un DataFrame valide qui imite le schéma du dataset brut."""
     dates = pd.date_range("2018-01-01 00:15", periods=n_rows, freq="15min")
     nsm = (dates - dates.normalize()).total_seconds().astype(int)
     # Convention UCI : la ligne de minuit porte la date du jour qu'elle clôture.
@@ -42,9 +35,5 @@ def make_synthetic_df(n_rows: int = 8) -> pd.DataFrame:
 
 @pytest.fixture
 def valid_df() -> pd.DataFrame:
-    """Fixture : DataFrame synthétique valide de 8 lignes.
-
-    Returns:
-        Le DataFrame synthétique.
-    """
+    """Fixture : DataFrame synthétique valide de 8 lignes."""
     return make_synthetic_df()

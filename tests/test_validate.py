@@ -18,14 +18,7 @@ from tests.conftest import make_synthetic_df
 
 
 def _failed(report: dict) -> set[str]:
-    """Renvoie les noms des contrôles en échec.
-
-    Args:
-        report: Rapport de validation.
-
-    Returns:
-        L'ensemble des contrôles échoués.
-    """
+    """Renvoie les noms des contrôles en échec."""
     return {name for name, c in report["checks"].items() if not c["passed"]}
 
 

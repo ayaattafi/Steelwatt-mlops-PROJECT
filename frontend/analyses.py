@@ -1,20 +1,42 @@
-"""Calculs du tableau de bord, sans affichage (testables simplement).
-
-Ces fonctions ne font que résumer des mesures réelles ou des prévisions déjà
-renvoyées par l'API : aucune prévision n'est calculée ici.
-"""
+"""Calculs du tableau de bord, sans affichage ; aucune prévision n'est faite ici."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import pandas as pd
 
 from mesures import LOAD_TYPE, TIMESTAMP, USAGE
 
-# En dessous de 1 kWh / 15 min (usine quasi à l'arrêt), une variation en %
-# n'a pas de sens : 0,1 → 0,3 kWh ferait « +200 % ».
 MIN_BASE_FOR_PERCENT: float = 1.0
+STEP = pd.Timedelta(minutes=15)
+STEPS_PER_DAY: int = 96
+DAY_NAMES: tuple[str, ...] = ("lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim.")
+NORMAL: str = "Normal"
+ATTENTION: str = "Attention"
+ALERT: str = "Alerte"
+ATTENTION_RATIO: float = 0.8
+DEFAULT_THRESHOLD_QUANTILE: float = 0.9
+NIGHT_HOURS: tuple[int, int] = (0, 6)
+LOAD_LABELS: dict[str, str] = {
+    "Light_Load": "Charge légère",
+    "Medium_Load": "Charge moyenne",
+    "Maximum_Load": "Charge maximale",
+}
+FEATURE_DESCRIPTIONS: dict[str, str] = {
+    "Usage_kWh": "Consommation du dernier quart d'heure",
+    "rolling_mean_4": "Consommation moyenne de la dernière heure",
+    "Lagging_Current_Reactive.Power_kVarh": "Énergie réactive inductive (kVarh)",
+    "Leading_Current_Reactive_Power_kVarh": "Énergie réactive capacitive (kVarh)",
+    "Lagging_Current_Power_Factor": "Facteur de puissance inductif (%)",
+    "Leading_Current_Power_Factor": "Facteur de puissance capacitif (%)",
+    "NSM": "Heure de la dernière mesure (secondes depuis minuit)",
+    "NSM_target": "Heure de l'instant prévu",
+    "WeekStatus": "Jour ouvré ou week-end",
+    "Day_of_week": "Jour de la semaine",
+    "Load_Type": "Type de charge",
+}
 
 
 @dataclass(frozen=True)
@@ -27,10 +49,15 @@ class Reading:
 
 @dataclass(frozen=True)
 class Variation:
-    """Écart entre la prévision et la dernière mesure."""
+    """Écart entre la prévision et la dernière mesure (% absent si base trop faible)."""
 
     delta_kwh: float
-    delta_pct: float | None  # None si la base est trop faible
+    delta_pct: float | None
+
+
+def interval_start(timestamps: pd.Series) -> pd.Series:
+    """Début de l'intervalle : l'horodatage marque la fin (00:00 couvre 23:45-00:00)."""
+    return timestamps - STEP
 
 
 def latest_reading(measurements: pd.DataFrame) -> Reading:
@@ -65,21 +92,6 @@ def period_label(measurements: pd.DataFrame) -> str:
     return f"{first:%d/%m/%Y %H:%M} → {last:%d/%m/%Y %H:%M}"
 
 
-# --- Constats calculés ---------------------------------------------------------
-
-STEP = pd.Timedelta(minutes=15)
-STEPS_PER_DAY: int = 96
-DAY_NAMES: tuple[str, ...] = ("lun.", "mar.", "mer.", "jeu.", "ven.", "sam.", "dim.")
-
-
-def interval_start(timestamps: pd.Series) -> pd.Series:
-    """Début de l'intervalle mesuré.
-
-    L'horodatage marque la fin de l'intervalle : 00:00 couvre 23:45-00:00.
-    """
-    return timestamps - STEP
-
-
 def energy(measurements: pd.DataFrame) -> float:
     """Énergie totale en kWh (somme des quarts d'heure)."""
     return float(measurements[USAGE].sum())
@@ -90,7 +102,7 @@ class Comparison:
     """Énergie d'une fenêtre comparée à la fenêtre précédente de même durée."""
 
     current_kwh: float
-    previous_kwh: float | None  # None si l'historique est trop court
+    previous_kwh: float | None
     change_pct: float | None
 
 
@@ -103,7 +115,7 @@ def energy_vs_previous(measurements: pd.DataFrame, hours: int = 24) -> Compariso
         (measurements[TIMESTAMP] > end - 2 * span)
         & (measurements[TIMESTAMP] <= end - span)
     ]
-    if len(before) < hours * 4:  # fenêtre précédente incomplète
+    if len(before) < hours * 4:
         return Comparison(current, None, None)
     previous = energy(before)
     pct = 100 * (current - previous) / previous if previous > 0 else None
@@ -112,7 +124,7 @@ def energy_vs_previous(measurements: pd.DataFrame, hours: int = 24) -> Compariso
 
 @dataclass(frozen=True)
 class Accuracy:
-    """Écart entre prévisions de l'API et réel sur une fenêtre."""
+    """Écart entre prévisions et réel sur une fenêtre."""
 
     mae_kwh: float
     points: int
@@ -121,11 +133,7 @@ class Accuracy:
 def recent_accuracy(
     measurements: pd.DataFrame, forecasts: pd.DataFrame, hours: int = 24
 ) -> Accuracy | None:
-    """Écart moyen absolu prévu / réel sur les ``hours`` dernières heures.
-
-    Seuls les instants prévus dont la mesure réelle est connue comptent.
-    Renvoie ``None`` s'il n'y en a aucun.
-    """
+    """Écart moyen absolu prévu / réel sur les ``hours`` dernières heures."""
     window = last_hours(measurements, hours)
     joined = window.merge(
         forecasts, left_on=TIMESTAMP, right_on="target_timestamp", how="inner"
@@ -146,17 +154,9 @@ class PeakHour:
 
 
 def usual_peak_hour(measurements: pd.DataFrame) -> PeakHour | None:
-    """Heure moyenne la plus chargée des jours de semaine (lundi-vendredi).
-
-    Ne prend que les jours complets ; ``None`` s'il n'y en a aucun.
-    """
-    start = interval_start(measurements[TIMESTAMP])
-    frame = pd.DataFrame(
-        {"day": start.dt.normalize(), "hour": start.dt.hour, USAGE: measurements[USAGE]}
-    )
-    counts = frame.groupby("day")[USAGE].transform("size")
-    weekday = frame["day"].dt.day_of_week < 5
-    frame = frame[(counts == STEPS_PER_DAY) & weekday]
+    """Heure la plus chargée des jours de semaine complets (sinon ``None``)."""
+    frame = _complete(measurements)
+    frame = frame[frame["weekday"] < 5]
     if frame.empty:
         return None
     by_hour = frame.groupby("hour")[USAGE].mean()
@@ -165,13 +165,7 @@ def usual_peak_hour(measurements: pd.DataFrame) -> PeakHour | None:
 
 
 def daily_energy(measurements: pd.DataFrame, days: int = 7) -> pd.DataFrame:
-    """Énergie réelle par jour sur les ``days`` derniers jours.
-
-    Returns:
-        Colonnes ``day`` (date), ``label`` (« jeu.<br>13/12 », sur deux
-        lignes), ``energy_kwh`` et ``complete`` (vrai si les 96 quarts
-        d'heure sont présents).
-    """
+    """Énergie réelle par jour (``day``, ``label``, ``energy_kwh``, ``complete``)."""
     start = interval_start(measurements[TIMESTAMP]).dt.normalize()
     grouped = measurements.groupby(start)[USAGE].agg(["sum", "size"]).tail(days)
     result = pd.DataFrame(
@@ -187,16 +181,6 @@ def daily_energy(measurements: pd.DataFrame, days: int = 7) -> pd.DataFrame:
     return result
 
 
-# --- Seuil d'alerte ------------------------------------------------------------
-
-NORMAL: str = "Normal"
-ATTENTION: str = "Attention"
-ALERT: str = "Alerte"
-# « Attention » à partir de 80 % du seuil : laisse le temps de réagir.
-ATTENTION_RATIO: float = 0.8
-DEFAULT_THRESHOLD_QUANTILE: float = 0.9
-
-
 def alert_level(value: float, threshold: float) -> str:
     """Niveau d'une consommation par rapport au seuil d'alerte."""
     if value >= threshold:
@@ -207,22 +191,19 @@ def alert_level(value: float, threshold: float) -> str:
 
 
 def default_threshold(measurements: pd.DataFrame) -> float:
-    """Seuil proposé : 90e centile du réel, arrondi aux 5 kWh supérieurs.
-
-    Seuls 10 % des quarts d'heure observés le dépassent.
-    """
+    """Seuil proposé : 90e centile du réel, arrondi aux 5 kWh supérieurs."""
     value = float(measurements[USAGE].quantile(DEFAULT_THRESHOLD_QUANTILE))
-    return max(5.0, 5.0 * -(-value // 5))
+    return max(5.0, 5.0 * math.ceil(value / 5))
 
 
 @dataclass(frozen=True)
 class Exceedances:
-    """Dépassements du seuil sur une période, comparés aux prévisions."""
+    """Dépassements du seuil : réels, anticipés, fausses alertes, points comparés."""
 
-    actual: int  # quarts d'heure réels au-dessus du seuil
-    anticipated: int  # ... dont la prévision faite avant les annonçait
-    false_alarms: int  # prévisions au-dessus du seuil, réel en dessous
-    compared: int  # quarts d'heure ayant à la fois réel et prévision
+    actual: int
+    anticipated: int
+    false_alarms: int
+    compared: int
 
 
 def exceedances(
@@ -244,9 +225,6 @@ def exceedances(
         false_alarms=int((~real_over & forecast_over).sum()),
         compared=len(joined),
     )
-
-
-# --- Analyse d'une journée -----------------------------------------------------
 
 
 def day_label(day: pd.Timestamp) -> str:
@@ -271,12 +249,7 @@ def day_positions(measurements: pd.DataFrame, day: pd.Timestamp) -> tuple[int, i
 def day_comparison(
     measurements: pd.DataFrame, forecasts: pd.DataFrame, day: pd.Timestamp
 ) -> pd.DataFrame:
-    """Réel et prévu pour chaque quart d'heure du jour.
-
-    Returns:
-        Colonnes ``timestamp``, ``reel``, ``prevu`` (``NaN`` sans prévision)
-        et ``ecart`` (prévu - réel).
-    """
+    """Réel et prévu par quart d'heure du jour, avec l'écart prévu - réel."""
     first, last = day_positions(measurements, day)
     day_rows = measurements.iloc[first : last + 1]
     predicted = forecasts.set_index("target_timestamp")["prediction_kwh"]
@@ -292,7 +265,7 @@ def day_comparison(
 
 
 def errors_by_hour(comparison: pd.DataFrame) -> pd.DataFrame:
-    """Écart moyen absolu par heure (début d'intervalle), heures 0 à 23."""
+    """Écart moyen absolu par heure (début d'intervalle)."""
     known = comparison.dropna(subset=["prevu"])
     hours = interval_start(known[TIMESTAMP]).dt.hour
     mae = known["ecart"].abs().groupby(hours).mean()
@@ -325,18 +298,8 @@ def to_export(comparison: pd.DataFrame) -> bytes:
     ).encode("utf-8-sig")
 
 
-# --- Analyse des habitudes de consommation -------------------------------------
-
-LOAD_LABELS: dict[str, str] = {
-    "Light_Load": "Charge légère",
-    "Medium_Load": "Charge moyenne",
-    "Maximum_Load": "Charge maximale",
-}
-NIGHT_HOURS: tuple[int, int] = (0, 6)  # veille : de 0 h à 6 h
-
-
 def _complete(measurements: pd.DataFrame) -> pd.DataFrame:
-    """Mesures des jours complets, avec jour, heure et jour de semaine."""
+    """Mesures des jours complets, avec colonnes ``day``, ``hour`` et ``weekday``."""
     start = interval_start(measurements[TIMESTAMP])
     frame = measurements.assign(
         day=start.dt.normalize(), hour=start.dt.hour, weekday=start.dt.day_of_week
@@ -346,12 +309,7 @@ def _complete(measurements: pd.DataFrame) -> pd.DataFrame:
 
 
 def weekday_hour_heatmap(measurements: pd.DataFrame) -> pd.DataFrame:
-    """Énergie moyenne par heure (kWh) pour chaque jour de la semaine.
-
-    Returns:
-        Tableau 7 x 24 (lignes : lundi à dimanche, colonnes : heures 0 à 23),
-        ``NaN`` pour un jour de semaine absent des données.
-    """
+    """Énergie moyenne par heure (kWh), tableau 7 jours x 24 heures."""
     frame = _complete(measurements)
     hourly = frame.groupby(["day", "weekday", "hour"])[USAGE].sum().reset_index()
     table = hourly.groupby(["weekday", "hour"])[USAGE].mean().unstack("hour")
@@ -370,8 +328,8 @@ class WeekSplit:
 
 def week_split(measurements: pd.DataFrame) -> WeekSplit:
     """Moyenne d'énergie par jour ouvré (lun.-ven.) et par jour de week-end."""
-    frame = _complete(measurements)
-    daily = frame.groupby(["day", "weekday"])[USAGE].sum().reset_index()
+    daily = _complete(measurements).groupby(["day", "weekday"])[USAGE].sum()
+    daily = daily.reset_index()
     weekend = daily["weekday"] >= 5
     return WeekSplit(
         float(daily.loc[~weekend, USAGE].mean()) if (~weekend).any() else None,
@@ -382,11 +340,7 @@ def week_split(measurements: pd.DataFrame) -> WeekSplit:
 
 
 def week_profiles(measurements: pd.DataFrame) -> pd.DataFrame:
-    """Profil moyen d'une journée (kWh / 15 min) : ouvrée et week-end.
-
-    Returns:
-        Colonnes ``hour`` (0-23), ``semaine`` et ``weekend`` (``NaN`` si absent).
-    """
+    """Profil moyen d'une journée (kWh / 15 min), jours ouvrés et week-end."""
     frame = _complete(measurements)
     weekend = frame["weekday"] >= 5
     result = pd.DataFrame({"hour": range(24)})
@@ -404,13 +358,7 @@ def night_base(measurements: pd.DataFrame) -> float | None:
 
 
 def load_type_shares(measurements: pd.DataFrame) -> pd.DataFrame | None:
-    """Part du temps et de l'énergie par type de charge.
-
-    Returns:
-        Colonnes ``label``, ``energy_kwh``, ``energy_share`` et ``time_share``
-        (en %), de la charge légère à la maximale ; ``None`` si le fichier ne
-        contient pas le type de charge.
-    """
+    """Part du temps et de l'énergie par type de charge ; ``None`` sans la colonne."""
     if LOAD_TYPE not in measurements.columns:
         return None
     grouped = measurements.groupby(LOAD_TYPE)[USAGE].agg(["sum", "size"])
@@ -429,15 +377,9 @@ def load_type_shares(measurements: pd.DataFrame) -> pd.DataFrame | None:
     )
 
 
-# --- Coût et CO2 (estimations à partir des hypothèses de l'utilisateur) --------
-
-
 @dataclass(frozen=True)
 class Tariff:
-    """Tarif à deux plages : heures pleines ``[peak_start, peak_end)``, sinon creuses.
-
-    Les prix sont saisis par l'utilisateur (par kWh).
-    """
+    """Tarif à deux plages : heures pleines de ``peak_start`` à ``peak_end`` exclu."""
 
     peak_price: float
     offpeak_price: float
@@ -445,17 +387,11 @@ class Tariff:
     peak_end: int
 
     def is_peak(self, hours: pd.Series) -> pd.Series:
-        """Vrai pour les heures (début d'intervalle) en heures pleines."""
         return (hours >= self.peak_start) & (hours < self.peak_end)
 
 
 def costs(measurements: pd.DataFrame, tariff: Tariff) -> pd.DataFrame:
-    """Coût estimé de chaque quart d'heure.
-
-    Returns:
-        Colonnes ``timestamp``, ``day``, ``hour``, ``kwh``, ``peak`` (bool) et
-        ``cost`` (énergie x prix de la plage horaire).
-    """
+    """Coût estimé de chaque quart d'heure (énergie x prix de la plage horaire)."""
     start = interval_start(measurements[TIMESTAMP])
     hours = start.dt.hour
     peak = tariff.is_peak(hours)
@@ -474,18 +410,11 @@ def costs(measurements: pd.DataFrame, tariff: Tariff) -> pd.DataFrame:
 
 
 def daily_costs(measurements: pd.DataFrame, tariff: Tariff) -> pd.DataFrame:
-    """Coût estimé par jour, séparé en heures pleines et creuses.
-
-    Returns:
-        Colonnes ``day``, ``label``, ``peak_cost``, ``offpeak_cost``,
-        ``total`` et ``complete`` (96 quarts d'heure présents).
-    """
+    """Coût estimé par jour, séparé en heures pleines et creuses."""
     detail = costs(measurements, tariff)
     detail["peak_cost"] = detail["cost"].where(detail["peak"], 0.0)
     grouped = detail.groupby("day").agg(
-        peak_cost=("peak_cost", "sum"),
-        total=("cost", "sum"),
-        size=("cost", "size"),
+        peak_cost=("peak_cost", "sum"), total=("cost", "sum"), size=("cost", "size")
     )
     result = pd.DataFrame(
         {
@@ -503,12 +432,7 @@ def daily_costs(measurements: pd.DataFrame, tariff: Tariff) -> pd.DataFrame:
 def costliest_hours(
     measurements: pd.DataFrame, tariff: Tariff, count: int = 5
 ) -> pd.DataFrame:
-    """Heures de la journée les plus coûteuses en moyenne (jours complets).
-
-    Returns:
-        Colonnes ``hour``, ``kwh`` (énergie moyenne de l'heure), ``cost``
-        (coût moyen de l'heure) et ``peak``, du plus cher au moins cher.
-    """
+    """Heures de la journée les plus coûteuses en moyenne (jours complets)."""
     detail = costs(measurements, tariff)
     sizes = detail.groupby("day")["kwh"].transform("size")
     detail = detail[sizes == STEPS_PER_DAY]
@@ -527,23 +451,6 @@ def emissions_tonnes(kwh: float, factor_kg_per_kwh: float) -> float:
     return kwh * factor_kg_per_kwh / 1000
 
 
-# --- Page Modèle ---------------------------------------------------------------
-
-FEATURE_DESCRIPTIONS: dict[str, str] = {
-    "Usage_kWh": "Consommation du dernier quart d'heure",
-    "rolling_mean_4": "Consommation moyenne de la dernière heure",
-    "Lagging_Current_Reactive.Power_kVarh": "Énergie réactive inductive (kVarh)",
-    "Leading_Current_Reactive_Power_kVarh": "Énergie réactive capacitive (kVarh)",
-    "Lagging_Current_Power_Factor": "Facteur de puissance inductif (%)",
-    "Leading_Current_Power_Factor": "Facteur de puissance capacitif (%)",
-    "NSM": "Heure de la dernière mesure (secondes depuis minuit)",
-    "NSM_target": "Heure de l'instant prévu",
-    "WeekStatus": "Jour ouvré ou week-end",
-    "Day_of_week": "Jour de la semaine",
-    "Load_Type": "Type de charge",
-}
-
-
 def describe_feature(name: str) -> str:
     """Explication simple d'une variable du modèle (nom brut si inconnue)."""
     if name in FEATURE_DESCRIPTIONS:
@@ -558,11 +465,7 @@ def describe_feature(name: str) -> str:
 def actual_vs_predicted(
     measurements: pd.DataFrame, forecasts: pd.DataFrame
 ) -> pd.DataFrame:
-    """Paires (réel, prévu) pour les instants prévus dont le réel est connu.
-
-    Returns:
-        Colonnes ``timestamp``, ``reel`` et ``prevu``.
-    """
+    """Paires (``reel``, ``prevu``) pour les instants prévus dont le réel est connu."""
     joined = measurements[[TIMESTAMP, USAGE]].merge(
         forecasts[["target_timestamp", "prediction_kwh"]],
         left_on=TIMESTAMP,

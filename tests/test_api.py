@@ -34,11 +34,7 @@ REPORT = {
 
 @pytest.fixture(scope="module")
 def raw() -> pd.DataFrame:
-    """Fixture : 6 jours bruts avec une consommation journalière bruitée.
-
-    Returns:
-        Le dataset brut synthétique, avec la colonne ``ts`` parsée.
-    """
+    """Fixture : 6 jours bruts avec une consommation journalière bruitée."""
     df = make_synthetic_df(96 * 6)
     rng = np.random.default_rng(1)
     df["Usage_kWh"] = 40 + 30 * np.sin(2 * np.pi * df["NSM"] / 86_400)

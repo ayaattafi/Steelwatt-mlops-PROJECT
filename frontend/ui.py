@@ -1,16 +1,15 @@
-"""Éléments d'interface partagés par les pages."""
+"""Éléments d'interface partagés par les pages : choix des données, formats."""
 
 from __future__ import annotations
 
 import io
+
 import pandas as pd
 import streamlit as st
 
 from mesures import DASHBOARD_EXAMPLE_CSV, CsvFormatError, read_measurements
 
 SOURCE_UPLOAD: str = "Importer un fichier CSV"
-
-
 DASHBOARD_EXAMPLE: str = "Exemple (4 semaines)"
 MEASUREMENTS_KEY: str = "measurements"
 MEASUREMENTS_ERROR_KEY: str = "measurements_error"

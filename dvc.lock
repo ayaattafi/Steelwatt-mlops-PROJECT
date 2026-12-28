@@ -6,8 +6,8 @@ stages:
     deps:
     - path: src/steelwatt/data/ingest.py
       hash: md5
-      md5: e8d09ab8492cc870ef987139f33c03f3
-      size: 4626
+      md5: c22a11c75ba5e0a2707e826202f7fa1b
+      size: 2527
     outs:
     - path: data/raw/steel_industry_data.csv
       hash: md5
@@ -23,13 +23,13 @@ stages:
       size: 2866605
     - path: src/steelwatt/data/validate.py
       hash: md5
-      md5: 96df14c8049b31166c76211859c4f905
-      size: 13005
+      md5: a10af49828b4b7efdd4e137815bf14fe
+      size: 7592
     outs:
     - path: reports/validation.json
       hash: md5
-      md5: 10f18a9275138a3f238a11ba2618c768
-      size: 1277
+      md5: 3e8e6be477c08e2bcbc49e682b2f5259
+      size: 1090
   featurize:
     cmd: python -m steelwatt.features.build --input 
       data/raw/steel_industry_data.csv --output data/processed/features.parquet
@@ -40,16 +40,16 @@ stages:
       size: 2866605
     - path: reports/validation.json
       hash: md5
-      md5: 10f18a9275138a3f238a11ba2618c768
-      size: 1277
+      md5: 3e8e6be477c08e2bcbc49e682b2f5259
+      size: 1090
     - path: src/steelwatt/data/validate.py
       hash: md5
-      md5: 96df14c8049b31166c76211859c4f905
-      size: 13005
+      md5: a10af49828b4b7efdd4e137815bf14fe
+      size: 7592
     - path: src/steelwatt/features/build.py
       hash: md5
-      md5: a6658758b3f4ae6d9c79a85e448459e2
-      size: 8530
+      md5: 43cac561534e406be5edfee31ff6210c
+      size: 5052
     params:
       params.yaml:
         features:
@@ -63,20 +63,20 @@ stages:
     outs:
     - path: data/processed/features.parquet
       hash: md5
-      md5: ab49004a932c81d9dbd3bd4db9c6c1cf
-      size: 1290749
+      md5: bd0c259fda4e6bb02ee1aa820b535a5e
+      size: 1363270
   split:
     cmd: python -m steelwatt.features.split --input 
       data/processed/features.parquet --output-dir data/processed
     deps:
     - path: data/processed/features.parquet
       hash: md5
-      md5: ab49004a932c81d9dbd3bd4db9c6c1cf
-      size: 1290749
+      md5: bd0c259fda4e6bb02ee1aa820b535a5e
+      size: 1363270
     - path: src/steelwatt/features/split.py
       hash: md5
-      md5: cfccf7388bcf1558f42c62b80de022d3
-      size: 3910
+      md5: 7c24eba16a5819cf978d123d80aaf85a
+      size: 2108
     params:
       params.yaml:
         split:
@@ -85,16 +85,16 @@ stages:
     outs:
     - path: data/processed/prod.parquet
       hash: md5
-      md5: 2946bcc28fb355c981d5d4078c1afb81
-      size: 261172
+      md5: 097c69328a9b1ad93f2f235bdaf71517
+      size: 273426
     - path: data/processed/train.parquet
       hash: md5
-      md5: 5c61f69a60fc807cfc09656b7b06142c
-      size: 897031
+      md5: efb040d81ee82a7a927a665ae2f3ec3b
+      size: 945153
     - path: data/processed/val.parquet
       hash: md5
-      md5: b90e3af117a4e5b6b4af81232795e5a9
-      size: 251459
+      md5: 273b45446feafd5d72fc85179f179754
+      size: 263535
   train:
     cmd: python -m steelwatt.models.train --data-dir data/processed --model 
       models/model.joblib --report reports/train_metrics.json --comparison 
@@ -102,24 +102,24 @@ stages:
     deps:
     - path: data/processed/prod.parquet
       hash: md5
-      md5: 2946bcc28fb355c981d5d4078c1afb81
-      size: 261172
+      md5: 097c69328a9b1ad93f2f235bdaf71517
+      size: 273426
     - path: data/processed/train.parquet
       hash: md5
-      md5: 5c61f69a60fc807cfc09656b7b06142c
-      size: 897031
+      md5: efb040d81ee82a7a927a665ae2f3ec3b
+      size: 945153
     - path: data/processed/val.parquet
       hash: md5
-      md5: b90e3af117a4e5b6b4af81232795e5a9
-      size: 251459
+      md5: 273b45446feafd5d72fc85179f179754
+      size: 263535
     - path: src/steelwatt/features/build.py
       hash: md5
-      md5: a6658758b3f4ae6d9c79a85e448459e2
-      size: 8530
+      md5: 43cac561534e406be5edfee31ff6210c
+      size: 5052
     - path: src/steelwatt/models
       hash: md5
-      md5: 23e81994447946781709de758900a2ac.dir
-      size: 53353
+      md5: 2e85eb97ec886bf27cc9b62ac0bdc405.dir
+      size: 32757
       nfiles: 10
     params:
       params.yaml:
@@ -176,16 +176,16 @@ stages:
       size: 1762164
     - path: reports/figures/lstm_loss.png
       hash: md5
-      md5: 9cedbc5f384928a7e34ccbaca0a1dd63
-      size: 34258
+      md5: 8ccb9eb1be38b1551d2c63af08eeab50
+      size: 34366
     - path: reports/model_comparison.md
       hash: md5
-      md5: 519dd4b293ca7fdc8fe35a9d766db930
+      md5: edef588c2ba49d8c3d7929206d865345
       size: 1052
     - path: reports/train_metrics.json
       hash: md5
-      md5: 146e07f2edc60e671015a0d897e4aaa4
-      size: 3117
+      md5: 40098c58cb2d7542604fa59a11ab293a
+      size: 3113
   evaluate:
     cmd: python -m steelwatt.models.evaluate --data-dir data/processed --model 
       models/model.joblib --metrics reports/metrics.json --plot 
@@ -193,30 +193,30 @@ stages:
     deps:
     - path: data/processed/prod.parquet
       hash: md5
-      md5: 2946bcc28fb355c981d5d4078c1afb81
-      size: 261172
+      md5: 097c69328a9b1ad93f2f235bdaf71517
+      size: 273426
     - path: data/processed/train.parquet
       hash: md5
-      md5: 5c61f69a60fc807cfc09656b7b06142c
-      size: 897031
+      md5: efb040d81ee82a7a927a665ae2f3ec3b
+      size: 945153
     - path: data/processed/val.parquet
       hash: md5
-      md5: b90e3af117a4e5b6b4af81232795e5a9
-      size: 251459
+      md5: 273b45446feafd5d72fc85179f179754
+      size: 263535
     - path: models/model.joblib
       hash: md5
       md5: 8359bfad882571f7bfa61bbd4a8a157d
       size: 1762164
     - path: src/steelwatt/models
       hash: md5
-      md5: 23e81994447946781709de758900a2ac.dir
-      size: 53353
+      md5: 2e85eb97ec886bf27cc9b62ac0bdc405.dir
+      size: 32757
       nfiles: 10
     outs:
     - path: reports/figures/pred_vs_actual.png
       hash: md5
-      md5: f85183b7a180af66083bc22bac4e8a22
-      size: 130814
+      md5: d1e68e9053c248b8a914faebca87f7e3
+      size: 126284
     - path: reports/metrics.json
       hash: md5
       md5: 093e019bf061df55aa4f9c9abe587d8c

@@ -1,4 +1,4 @@
-"""Tests du flux de production simulé, de la détection de dérive et du réentraînement."""
+"""Tests du flux de production simulé, de la dérive et du réentraînement."""
 
 from __future__ import annotations
 
@@ -144,7 +144,7 @@ def test_psi_and_tests_detect_a_shift() -> None:
 def test_production_day_archives_batch_with_predictions(
     production_dir: Path, splits: dict
 ) -> None:
-    """Chaque appel traite le jour suivant et archive 96 lignes avec leurs prévisions."""
+    """Chaque appel traite le jour suivant et archive 96 lignes et leurs prévisions."""
     first, second = sorted(production_dir.glob("*.parquet"))
     batch = pd.read_parquet(first)
     assert len(batch) == ROWS_PER_DAY
@@ -189,7 +189,7 @@ def test_drift_report_flags_injected_drift(production_dir: Path, splits: dict) -
 def test_retrain_compares_challenger_to_champion(
     workspace: Path, production_dir: Path, splits: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Le challenger est évalué sur le dernier jour ; s'il gagne, il remplace le champion."""
+    """Le challenger gagnant sur le dernier jour remplace le champion."""
     monkeypatch.chdir(workspace)
     monkeypatch.setenv(
         "MLFLOW_TRACKING_URI", f"sqlite:///{(workspace / 'mlflow.db').as_posix()}"
@@ -208,7 +208,9 @@ def test_retrain_compares_challenger_to_champion(
         model_names=CHALLENGERS,
     )
     assert outcome["n_val"] == ROWS_PER_DAY
-    assert outcome["n_train"] == len(splits["train"]) + len(splits["val"]) + ROWS_PER_DAY
+    assert (
+        outcome["n_train"] == len(splits["train"]) + len(splits["val"]) + ROWS_PER_DAY
+    )
     assert outcome["challenger"] in CHALLENGERS
     assert outcome["promoted"] == (outcome["challenger_mae"] < outcome["champion_mae"])
     if outcome["promoted"]:
@@ -221,15 +223,17 @@ def test_retrain_compares_challenger_to_champion(
 def test_flows_end_to_end(
     workspace: Path, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Production → monitoring → réentraînement avec Prefect, sans réseau."""
-    from prefect.testing.utilities import prefect_test_harness
-
+    """Production → monitoring → réentraînement avec Prefect (serveur temporaire)."""
     monkeypatch.chdir(workspace)
     monkeypatch.setattr(flows, "DATA_DIR", workspace / "data")
     monkeypatch.setattr(flows, "MODEL_PATH", workspace / "models" / "model.joblib")
-    monkeypatch.setattr(flows, "REPORT_PATH", workspace / "reports" / "train_metrics.json")
-    monkeypatch.setattr(flows.httpx, "Client", lambda **_: contextlib.nullcontext(client))
-    monkeypatch.setattr(flows, "retrain", functools.partial(retrain, model_names=CHALLENGERS))
+    monkeypatch.setattr(
+        flows, "REPORT_PATH", workspace / "reports" / "train_metrics.json"
+    )
+    monkeypatch.setattr(flows, "api_client", lambda: contextlib.nullcontext(client))
+    monkeypatch.setattr(
+        flows, "retrain", functools.partial(retrain, model_names=CHALLENGERS)
+    )
     monkeypatch.setenv("PUSHGATEWAY_URL", "http://127.0.0.1:9")
     monkeypatch.setenv(
         "MLFLOW_TRACKING_URI", f"sqlite:///{(workspace / 'mlflow.db').as_posix()}"
@@ -238,9 +242,8 @@ def test_flows_end_to_end(
     params["monitoring"]["production_dir"] = "production_flow"
     (workspace / "params.yaml").write_text(yaml.safe_dump(params), encoding="utf-8")
 
-    with prefect_test_harness():
-        assert len(flows.production_flow("critical", days=3)) == 3
-        report = flows.monitoring_flow()
+    assert len(flows.production_flow("critical", days=3)) == 3
+    report = flows.monitoring_flow()
     assert (workspace / "drift" / "drift.json").exists()
     assert (workspace / "drift" / "evidently.html").stat().st_size > 0
     assert report["drift_share"] >= 0.30

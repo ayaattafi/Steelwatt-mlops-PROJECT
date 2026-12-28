@@ -1,10 +1,4 @@
-"""Appels à l'API mis en cache pour le tableau de bord.
-
-Chaque page relit ces résultats sans rappeler l'API à chaque clic : une
-réponse réussie est gardée 60 s, un échec 15 s (une API arrêtée n'est pas
-réinterrogée en boucle). Le cache est propre à chaque session du navigateur.
-Les erreurs restent les messages français de ``api_client``.
-"""
+"""Appels à l'API mis en cache par session : succès gardés 60 s, échecs 15 s."""
 
 from __future__ import annotations
 
@@ -24,6 +18,8 @@ SUCCESS_TTL: float = 60.0
 FAILURE_TTL: float = 15.0
 MAX_ENTRIES: int = 50
 CACHE_KEY: str = "_api_cache"
+MAX_OBSERVATIONS: int = 2_000
+STEPS_PER_HOUR: int = 4
 
 
 @dataclass(frozen=True)
@@ -32,30 +28,20 @@ class ApiResult:
 
     data: dict[str, Any] | None = None
     error: str | None = None
-    status_code: int | None = None  # code HTTP de l'erreur (None : injoignable)
+    status_code: int | None = None
 
     @property
     def ok(self) -> bool:
-        """Vrai si l'appel a réussi."""
         return self.error is None
 
 
 def _key(method: str, args: tuple[Any, ...]) -> str:
-    """Clé de cache : méthode, adresse de l'API et empreinte des arguments."""
     payload = json.dumps([method, api_url(), args], sort_keys=True, default=str)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def call(method: str, *args: Any) -> ApiResult:
-    """Appelle l'API (``health``, ``model_info``, ``predict``, ``predict_batch``).
-
-    Args:
-        method: Méthode de :class:`api_client.ApiClient`.
-        *args: Arguments (ex. la liste des observations).
-
-    Returns:
-        Le résultat, réussi ou non (avec son message d'erreur).
-    """
+    """Appelle une méthode de ``ApiClient`` (``health``, ``predict_batch``...)."""
     store: dict[str, tuple[float, ApiResult]] = st.session_state.setdefault(
         CACHE_KEY, {}
     )
@@ -70,8 +56,8 @@ def call(method: str, *args: Any) -> ApiResult:
     except ApiError as exc:
         result = ApiResult(error=exc.message, status_code=exc.status_code)
     store.pop(key, None)
-    store[key] = (now, result)  # en dernière position : le plus récent
-    while len(store) > MAX_ENTRIES:  # garde les plus récents
+    store[key] = (now, result)
+    while len(store) > MAX_ENTRIES:
         store.pop(next(iter(store)))
     return result
 
@@ -81,42 +67,16 @@ def clear() -> None:
     st.session_state.pop(CACHE_KEY, None)
 
 
-# --- Prévisions sur une longue période -----------------------------------------
-
-# Limite de l'API par requête (miroir de ``MAX_OBSERVATIONS`` côté API).
-MAX_OBSERVATIONS: int = 2_000
-
-
 @dataclass(frozen=True)
 class Batch:
-    """Un lot de mesures envoyé en une requête.
-
-    Les mesures ``[start, end)`` sont envoyées ; l'API renvoie une prévision
-    pour chaque instant ``[start + required - 1, end - 1]``.
-    """
+    """Mesures ``[start, end)`` envoyées en une requête."""
 
     start: int
     end: int
 
 
 def plan_batches(n: int, required: int, max_obs: int = MAX_OBSERVATIONS) -> list[Batch]:
-    """Découpe ``n`` mesures en lots qui se chevauchent, sans doublon ni trou.
-
-    Chaque lot reprend les ``required - 1`` dernières mesures du lot précédent :
-    ce passé sert seulement de contexte, si bien que les instants prévus se
-    suivent exactement d'un lot à l'autre.
-
-    Args:
-        n: Nombre de mesures.
-        required: Mesures nécessaires pour une prévision (lu depuis l'API).
-        max_obs: Mesures maximum par requête.
-
-    Returns:
-        Les lots, vides si ``n < required``.
-
-    Raises:
-        ValueError: Si un lot ne peut pas contenir ``required`` mesures.
-    """
+    """Découpe ``n`` mesures en lots qui se chevauchent de ``required - 1`` mesures."""
     if required < 1 or max_obs < required:
         raise ValueError("Taille de lot incompatible avec le passé nécessaire.")
     batches: list[Batch] = []
@@ -130,21 +90,6 @@ def plan_batches(n: int, required: int, max_obs: int = MAX_OBSERVATIONS) -> list
     return batches
 
 
-@dataclass(frozen=True)
-class Forecasts:
-    """Prévisions de l'API pour toute une période, ou l'erreur rencontrée."""
-
-    frame: pd.DataFrame  # colonnes timestamp, target_timestamp, prediction_kwh
-    error: ApiResult | None = None
-    model_name: str | None = None
-    model_version: str | None = None
-
-    @property
-    def ok(self) -> bool:
-        """Vrai si toutes les prévisions ont été obtenues."""
-        return self.error is None
-
-
 EMPTY_FORECASTS = pd.DataFrame(
     {
         "timestamp": pd.Series(dtype="datetime64[ns]"),
@@ -154,22 +99,30 @@ EMPTY_FORECASTS = pd.DataFrame(
 )
 
 
+@dataclass(frozen=True)
+class Forecasts:
+    """Prévisions de l'API pour une période, ou l'erreur rencontrée."""
+
+    frame: pd.DataFrame
+    error: ApiResult | None = None
+    model_name: str | None = None
+    model_version: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+
+NO_FORECASTS = Forecasts(EMPTY_FORECASTS)
+
+
 def forecasts(measurements: pd.DataFrame, required: int) -> Forecasts:
-    """Prévisions de l'API pour chaque instant qui dispose d'assez de passé.
-
-    Args:
-        measurements: Mesures triées au pas de 15 min.
-        required: Mesures nécessaires pour une prévision (``/model-info``).
-
-    Returns:
-        Les prévisions concaténées, ou la première erreur rencontrée.
-    """
+    """Prévisions pour chaque instant qui dispose d'assez de passé."""
     frames: list[pd.DataFrame] = []
     name = version = None
     for batch in plan_batches(len(measurements), required):
         result = call(
-            "predict_batch",
-            to_observations(measurements.iloc[batch.start : batch.end]),
+            "predict_batch", to_observations(measurements.iloc[batch.start : batch.end])
         )
         if not result.ok:
             return Forecasts(EMPTY_FORECASTS, error=result)
@@ -197,10 +150,11 @@ def horizon_label(minutes: int | None) -> str | None:
 class ServiceState:
     """État du service de prévision, lu une fois par page."""
 
-    online: bool | None  # None : inconnu
+    online: bool
     info: ApiResult
     horizon: str | None
     required: int | None
+    horizon_steps: int | None
 
 
 def service_state() -> ServiceState:
@@ -210,7 +164,19 @@ def service_state() -> ServiceState:
     online = health.ok and bool(health.data.get("model_loaded")) and info.ok
     minutes = info.data.get("horizon_minutes") if info.ok else None
     required = info.data.get("required_observations") if info.ok else None
-    return ServiceState(online, info, horizon_label(minutes), required)
+    steps = int(minutes) // 15 if minutes else None
+    return ServiceState(online, info, horizon_label(minutes), required, steps)
+
+
+def recent_forecasts(
+    measurements: pd.DataFrame, state: ServiceState, hours: int
+) -> Forecasts:
+    """Prévisions couvrant les ``hours`` dernières heures et l'horizon à venir."""
+    if not state.online:
+        return NO_FORECASTS
+    sent = hours * STEPS_PER_HOUR + state.horizon_steps + state.required - 1
+    with st.spinner("Calcul des prévisions…"):
+        return forecasts(measurements.tail(sent), state.required)
 
 
 def forecasts_for_targets(
@@ -220,14 +186,9 @@ def forecasts_for_targets(
     required: int,
     horizon_steps: int,
 ) -> Forecasts:
-    """Prévisions dont l'instant prévu est entre les positions ``first`` et ``last``.
-
-    N'envoie que les mesures utiles : la prévision de la position ``p`` est
-    faite à ``p - horizon_steps`` avec les ``required`` mesures qui précèdent.
-    Les premiers instants d'un fichier peuvent rester sans prévision.
-    """
+    """Prévisions dont l'instant prévu est entre les positions ``first`` et ``last``."""
     start = max(0, first - horizon_steps - required + 1)
-    end = last - horizon_steps + 1  # exclu
+    end = last - horizon_steps + 1
     if end - start < required:
-        return Forecasts(EMPTY_FORECASTS)
+        return NO_FORECASTS
     return forecasts(measurements.iloc[start:end], required)

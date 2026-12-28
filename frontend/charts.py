@@ -1,9 +1,4 @@
-"""Graphiques Plotly du tableau de bord, avec un style commun (thème sombre).
-
-Couleurs : bleu = réel, orange = prévision, rouge = alerte uniquement.
-Chaque axe porte son unité ; infobulles groupées ; zoom à la souris
-(double-clic pour revenir à la vue complète).
-"""
+"""Graphiques Plotly : bleu = réel, orange = prévision, rouge = alerte."""
 
 from __future__ import annotations
 
@@ -17,19 +12,26 @@ PLOTLY_CONFIG: dict = {
     "displaylogo": False,
     "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d"],
 }
+ACTUAL_SCALE: list[list] = [
+    [0.0, style.CARD],
+    [0.45, "#2B6CB0"],
+    [0.8, style.ACTUAL],
+    [1.0, "#D6EAFF"],
+]
+DAY_NAMES_LONG: tuple[str, ...] = (
+    "lundi",
+    "mardi",
+    "mercredi",
+    "jeudi",
+    "vendredi",
+    "samedi",
+    "dimanche",
+)
+HOVER_KWH = "%{y:.2f} kWh"
 
 
 def themed(fig: go.Figure, y_title: str, height: int = 380) -> go.Figure:
-    """Applique le style commun : fond transparent, grille discrète, légende en haut.
-
-    Args:
-        fig: Figure à styliser.
-        y_title: Titre de l'axe vertical, avec son unité.
-        height: Hauteur en pixels.
-
-    Returns:
-        La figure stylisée.
-    """
+    """Style commun : fond transparent, grille discrète, légende en haut."""
     fig.update_layout(
         height=height,
         margin={"l": 8, "r": 8, "t": 24, "b": 8},
@@ -45,7 +47,7 @@ def themed(fig: go.Figure, y_title: str, height: int = 380) -> go.Figure:
             "bgcolor": "rgba(0,0,0,0)",
         },
         font={"family": "sans-serif", "size": 13, "color": style.TEXT},
-        separators=", ",  # virgule décimale, espace pour les milliers
+        separators=", ",
         dragmode="zoom",
     )
     fig.update_yaxes(
@@ -59,6 +61,19 @@ def themed(fig: go.Figure, y_title: str, height: int = 380) -> go.Figure:
     return fig
 
 
+def _actual_line(fig: go.Figure, x: pd.Series, y: pd.Series) -> None:
+    fig.add_scatter(
+        x=x,
+        y=y,
+        name="Réel",
+        mode="lines",
+        line={"color": style.ACTUAL, "width": 2},
+        fill="tozeroy",
+        fillcolor="rgba(77,163,255,0.08)",
+        hovertemplate=HOVER_KWH,
+    )
+
+
 def day_with_forecast(
     actual: pd.DataFrame,
     forecast: pd.DataFrame,
@@ -66,42 +81,20 @@ def day_with_forecast(
     threshold: float | None = None,
     attention: float | None = None,
 ) -> go.Figure:
-    """Réel des dernières heures et prévisions de l'API sur la même fenêtre.
-
-    Args:
-        actual: Mesures (``timestamp``, ``usage_kwh``).
-        forecast: Prévisions (``target_timestamp``, ``prediction_kwh``) dont
-            l'instant prévu tombe dans la fenêtre ou juste après.
-        horizon: Horizon du modèle (« 1 h »), pour la légende.
-        threshold: Seuil d'alerte à tracer (rouge), facultatif.
-        attention: Niveau « Attention » à tracer (jaune), facultatif.
-
-    Returns:
-        La figure.
-    """
+    """Réel des dernières heures, prévisions passées et à venir, seuils éventuels."""
     fig = go.Figure()
-    fig.add_scatter(
-        x=actual["timestamp"],
-        y=actual["usage_kwh"],
-        name="Réel",
-        mode="lines",
-        line={"color": style.ACTUAL, "width": 2},
-        fill="tozeroy",
-        fillcolor="rgba(77,163,255,0.08)",
-        hovertemplate="%{y:.2f} kWh",
-    )
+    _actual_line(fig, actual["timestamp"], actual["usage_kwh"])
     if not forecast.empty:
         last_real = actual["timestamp"].iloc[-1]
         past = forecast[forecast["target_timestamp"] <= last_real]
         future = forecast[forecast["target_timestamp"] >= last_real]
-        label = f"Prévision ({horizon} avant)" if horizon else "Prévision"
         fig.add_scatter(
             x=past["target_timestamp"],
             y=past["prediction_kwh"],
-            name=label,
+            name=f"Prévision ({horizon} avant)" if horizon else "Prévision",
             mode="lines",
             line={"color": style.FORECAST, "width": 1.6},
-            hovertemplate="%{y:.2f} kWh",
+            hovertemplate=HOVER_KWH,
         )
         fig.add_scatter(
             x=future["target_timestamp"],
@@ -110,7 +103,7 @@ def day_with_forecast(
             mode="lines+markers",
             line={"color": style.FORECAST, "width": 2.4, "dash": "dot"},
             marker={"size": 7},
-            hovertemplate="%{y:.2f} kWh",
+            hovertemplate=HOVER_KWH,
         )
         fig.add_vline(
             x=last_real, line={"color": style.MUTED, "width": 1, "dash": "dash"}
@@ -142,15 +135,7 @@ def day_with_forecast(
 
 
 def daily_energy(days: pd.DataFrame) -> go.Figure:
-    """Énergie réelle par jour (barres), jours incomplets en plus clair.
-
-    Args:
-        days: Colonnes ``label`` (« jeu. 13/12 »), ``energy_kwh`` et
-            ``complete`` (bool).
-
-    Returns:
-        La figure.
-    """
+    """Énergie réelle par jour (barres), jours incomplets en plus clair."""
     colors = [
         style.ACTUAL if full else "rgba(77,163,255,0.4)" for full in days["complete"]
     ]
@@ -172,26 +157,13 @@ def daily_energy(days: pd.DataFrame) -> go.Figure:
 def gauge(
     value: float, threshold: float, attention: float, level_color: str
 ) -> go.Figure:
-    """Jauge de la prévision avec zones Normal / Attention / Alerte.
-
-    Args:
-        value: Prévision (kWh / 15 min).
-        threshold: Seuil d'alerte.
-        attention: Début de la zone « Attention ».
-        level_color: Couleur du niveau atteint (aiguille).
-
-    Returns:
-        La figure.
-    """
+    """Jauge de la prévision avec zones Normal / Attention / Alerte."""
     top = max(threshold * 1.4, value * 1.1)
     fig = go.Figure(
         go.Indicator(
             mode="gauge+number",
             value=value,
-            number={
-                "valueformat": ".2f",
-                "font": {"size": 30, "color": style.TEXT},
-            },
+            number={"valueformat": ".2f", "font": {"size": 30, "color": style.TEXT}},
             gauge={
                 "axis": {
                     "range": [0, top],
@@ -225,47 +197,23 @@ def gauge(
 
 
 def actual_vs_forecast(comparison: pd.DataFrame, horizon: str | None) -> go.Figure:
-    """Réel et prévu d'une journée, quart d'heure par quart d'heure.
-
-    Args:
-        comparison: Colonnes ``timestamp``, ``reel``, ``prevu``.
-        horizon: Horizon du modèle (« 1 h »), pour la légende.
-
-    Returns:
-        La figure.
-    """
+    """Réel et prévu d'une journée, quart d'heure par quart d'heure."""
     fig = go.Figure()
-    fig.add_scatter(
-        x=comparison["timestamp"],
-        y=comparison["reel"],
-        name="Réel",
-        mode="lines",
-        line={"color": style.ACTUAL, "width": 2},
-        fill="tozeroy",
-        fillcolor="rgba(77,163,255,0.08)",
-        hovertemplate="%{y:.2f} kWh",
-    )
+    _actual_line(fig, comparison["timestamp"], comparison["reel"])
     fig.add_scatter(
         x=comparison["timestamp"],
         y=comparison["prevu"],
         name=f"Prévu ({horizon} avant)" if horizon else "Prévu",
         mode="lines",
         line={"color": style.FORECAST, "width": 1.8},
-        hovertemplate="%{y:.2f} kWh",
+        hovertemplate=HOVER_KWH,
     )
     fig.update_xaxes(tickformat="%H:%M", hoverformat="%H:%M")
     return themed(fig, UNIT_15MIN)
 
 
 def hourly_errors(errors: pd.DataFrame) -> go.Figure:
-    """Écart moyen absolu par heure de la journée (barres).
-
-    Args:
-        errors: Colonnes ``hour`` (0-23) et ``mae``.
-
-    Returns:
-        La figure.
-    """
+    """Écart moyen absolu par heure de la journée (barres)."""
     fig = go.Figure(
         go.Bar(
             x=errors["hour"],
@@ -286,32 +234,8 @@ def hourly_errors(errors: pd.DataFrame) -> go.Figure:
     return themed(fig, "écart moyen (kWh / 15 min)", height=260)
 
 
-ACTUAL_SCALE: list[list] = [
-    [0.0, style.CARD],
-    [0.45, "#2B6CB0"],
-    [0.8, style.ACTUAL],
-    [1.0, "#D6EAFF"],
-]
-DAY_NAMES_LONG: tuple[str, ...] = (
-    "lundi",
-    "mardi",
-    "mercredi",
-    "jeudi",
-    "vendredi",
-    "samedi",
-    "dimanche",
-)
-
-
 def heatmap(table: pd.DataFrame) -> go.Figure:
-    """Carte de chaleur : énergie moyenne par heure et jour de la semaine.
-
-    Args:
-        table: 7 lignes (lundi à dimanche) x 24 colonnes (heures), en kWh.
-
-    Returns:
-        La figure.
-    """
+    """Carte de chaleur : énergie moyenne par heure et jour de la semaine."""
     hours = [f"{h} h" for h in table.columns]
     days = [DAY_NAMES_LONG[d] for d in table.index]
     ends = [f"{(h + 1) % 24} h" for h in table.columns]
@@ -333,7 +257,6 @@ def heatmap(table: pd.DataFrame) -> go.Figure:
             hoverongaps=False,
         )
     )
-    fig.update_yaxes(autorange="reversed", showgrid=False, title_text="")
     fig.update_xaxes(
         showgrid=False,
         showspikes=False,
@@ -343,19 +266,12 @@ def heatmap(table: pd.DataFrame) -> go.Figure:
     )
     fig.update_layout(hovermode="closest")
     fig = themed(fig, "", height=340)
-    fig.update_yaxes(title_text="", rangemode="normal")
+    fig.update_yaxes(autorange="reversed", showgrid=False, rangemode="normal")
     return fig
 
 
 def week_profiles(profiles: pd.DataFrame) -> go.Figure:
-    """Profil moyen d'une journée : jours ouvrés contre week-end.
-
-    Args:
-        profiles: Colonnes ``hour``, ``semaine`` et ``weekend`` (kWh / 15 min).
-
-    Returns:
-        La figure.
-    """
+    """Profil moyen d'une journée : jours ouvrés contre week-end."""
     hours = [f"{h} h" for h in profiles["hour"]]
     fig = go.Figure()
     fig.add_scatter(
@@ -379,14 +295,7 @@ def week_profiles(profiles: pd.DataFrame) -> go.Figure:
 
 
 def load_shares(shares: pd.DataFrame) -> go.Figure:
-    """Part du temps et de l'énergie par type de charge (barres horizontales).
-
-    Args:
-        shares: Colonnes ``label``, ``time_share`` et ``energy_share`` (%).
-
-    Returns:
-        La figure.
-    """
+    """Part du temps et de l'énergie par type de charge (barres horizontales)."""
     fig = go.Figure()
     for column, name, color in (
         ("time_share", "Part du temps", style.MUTED),
@@ -404,26 +313,17 @@ def load_shares(shares: pd.DataFrame) -> go.Figure:
             hovertemplate="%{y} : %{x:.1f} %<extra>" + name + "</extra>",
         )
     fig.update_layout(barmode="group", hovermode="closest", bargap=0.3)
-    fig.update_yaxes(autorange="reversed", rangemode="normal", showgrid=False)
     top = float(shares[["time_share", "energy_share"]].to_numpy().max())
     fig.update_xaxes(
         range=[0, min(100.0, top * 1.25 + 5)], ticksuffix=" %", showspikes=False
     )
     fig = themed(fig, "", height=280)
-    fig.update_yaxes(title_text="", rangemode="normal")
+    fig.update_yaxes(autorange="reversed", showgrid=False, rangemode="normal")
     return fig
 
 
 def daily_cost(days: pd.DataFrame, currency: str) -> go.Figure:
-    """Coût estimé par jour, empilé heures pleines / heures creuses.
-
-    Args:
-        days: Colonnes ``label``, ``peak_cost``, ``offpeak_cost``, ``complete``.
-        currency: Symbole de la monnaie saisie.
-
-    Returns:
-        La figure.
-    """
+    """Coût estimé par jour, empilé heures pleines / heures creuses."""
     notes = [
         label + ("" if full else " (journée incomplète)")
         for label, full in zip(days["label"], days["complete"])
@@ -448,14 +348,7 @@ def daily_cost(days: pd.DataFrame, currency: str) -> go.Figure:
 
 
 def scatter_actual_predicted(pairs: pd.DataFrame) -> go.Figure:
-    """Nuage réel contre prévu, avec la diagonale « prévision parfaite ».
-
-    Args:
-        pairs: Colonnes ``timestamp``, ``reel`` et ``prevu`` (kWh / 15 min).
-
-    Returns:
-        La figure.
-    """
+    """Nuage réel contre prévu, avec la diagonale « prévision parfaite »."""
     top = float(max(pairs["reel"].max(), pairs["prevu"].max(), 1.0)) * 1.05
     fig = go.Figure()
     fig.add_scatter(

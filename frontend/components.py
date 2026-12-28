@@ -1,8 +1,4 @@
-"""Composants visuels communs : bandeau, cartes de chiffres clés, constats.
-
-Ces composants n'affichent que des valeurs déjà calculées ; ils ne font aucun
-appel au service de prévision. Le texte est échappé avant affichage.
-"""
+"""Composants visuels communs : bandeau, cartes, constats, tableaux (texte échappé)."""
 
 from __future__ import annotations
 
@@ -14,23 +10,20 @@ import streamlit as st
 
 import style
 from analyses import period_label
+from services import Forecasts, ServiceState
 
 NO_DATA: str = "—"
+NO_MODEL: str = "Le service de prévision est démarré, mais aucun modèle n'est chargé."
+LEVEL_COLORS: dict[str, str] = {
+    "Normal": style.OK,
+    "Attention": style.WARNING,
+    "Alerte": style.ALERT,
+}
 
 
 @dataclass(frozen=True)
 class Card:
-    """Carte de chiffre clé.
-
-    Args:
-        label: Intitulé court.
-        value: Valeur formatée (sans unité), ou ``—`` si indisponible.
-        unit: Unité affichée à côté de la valeur.
-        foot: Origine ou précision (une ligne).
-        accent: Couleur du liseré (réel, prévision, alerte...).
-        delta: Variation affichée avant la note (ex. « ▲ +14 % »).
-        delta_color: Couleur de la variation.
-    """
+    """Carte de chiffre clé : intitulé, valeur formatée, unité, note, couleur."""
 
     label: str
     value: str
@@ -39,6 +32,24 @@ class Card:
     accent: str = style.CARD_BORDER
     delta: str = ""
     delta_color: str = style.MUTED
+
+
+@dataclass(frozen=True)
+class Fact:
+    """Constat chiffré présenté en une ligne."""
+
+    icon: str
+    title: str
+    text: str
+
+
+@dataclass(frozen=True)
+class Row:
+    """Ligne d'un tableau simple : libellé, valeur, pastille de niveau."""
+
+    label: str
+    value: str
+    level: str
 
 
 def card_html(card: Card) -> str:
@@ -65,15 +76,7 @@ def cards(items: list[Card]) -> None:
         column.markdown(card_html(item), unsafe_allow_html=True)
 
 
-def service_pill(online: bool | None, horizon: str | None) -> str:
-    """Pastille d'état du service de prévision (HTML)."""
-    if online is None:
-        color, text = style.MUTED, "État du service inconnu"
-    elif online:
-        color = style.OK
-        text = "Prévision en service" + (f" · horizon {horizon}" if horizon else "")
-    else:
-        color, text = style.ALERT, "Prévision indisponible"
+def _pill(color: str, text: str) -> str:
     return (
         f'<span class="sw-pill" style="background:{color}22;color:{color}">'
         f'<span class="sw-dot" style="background:{color}"></span>'
@@ -81,11 +84,28 @@ def service_pill(online: bool | None, horizon: str | None) -> str:
     )
 
 
+def service_pill(online: bool | None, horizon: str | None) -> str:
+    """Pastille d'état du service de prévision (HTML)."""
+    if online is None:
+        return _pill(style.MUTED, "État du service inconnu")
+    if online:
+        suffix = f" · horizon {horizon}" if horizon else ""
+        return _pill(style.OK, "Prévision en service" + suffix)
+    return _pill(style.ALERT, "Prévision indisponible")
+
+
+def level_color(level: str) -> str:
+    """Couleur d'un niveau d'alerte (rouge réservé à « Alerte »)."""
+    return LEVEL_COLORS.get(level, style.MUTED)
+
+
+def level_pill(level: str) -> str:
+    """Pastille colorée d'un niveau d'alerte (HTML)."""
+    return _pill(level_color(level), level)
+
+
 def banner(
-    title: str,
-    measurements: pd.DataFrame,
-    online: bool | None,
-    horizon: str | None,
+    title: str, measurements: pd.DataFrame, online: bool | None, horizon: str | None
 ) -> None:
     """Bandeau de page : titre, période des données et état du service."""
     count = f"{len(measurements):,}".replace(",", " ")
@@ -99,74 +119,16 @@ def banner(
     )
 
 
-@dataclass(frozen=True)
-class Fact:
-    """Constat chiffré présenté en une ligne."""
-
-    icon: str
-    title: str
-    text: str
-
-
 def facts(items: list[Fact]) -> None:
     """Liste de constats (icône, titre, phrase)."""
-    rows = "".join(
+    rows_html = "".join(
         '<div class="sw-fact">'
         f'<div class="sw-fact-icon">{html.escape(f.icon)}</div><div>'
         f'<div class="sw-fact-title">{html.escape(f.title)}</div>'
         f'<div class="sw-fact-text">{html.escape(f.text)}</div></div></div>'
         for f in items
     )
-    st.markdown(rows, unsafe_allow_html=True)
-
-
-def friendly_error(error: str | None, status: int | None) -> str:
-    """Message sans jargon pour les pages du tableau de bord.
-
-    Le message technique complet reste visible sur la page Modèle.
-    """
-    if status is None:
-        return (
-            "Le service de prévision ne répond pas. Les mesures réelles restent "
-            "affichées ; détails techniques sur la page Modèle."
-        )
-    if status == 503:
-        return "Le service de prévision est démarré, mais aucun modèle n'est chargé."
-    if status == 422 and error:
-        detail = error.split(":", 1)[-1].strip()
-        return f"Ces mesures ne peuvent pas être prévues : {detail}"
-    return "Le service de prévision a renvoyé une erreur inattendue."
-
-
-LEVEL_COLORS: dict[str, str] = {
-    "Normal": style.OK,
-    "Attention": style.WARNING,
-    "Alerte": style.ALERT,
-}
-
-
-def level_color(level: str) -> str:
-    """Couleur d'un niveau d'alerte (rouge réservé à « Alerte »)."""
-    return LEVEL_COLORS.get(level, style.MUTED)
-
-
-def level_pill(level: str) -> str:
-    """Pastille colorée d'un niveau d'alerte (HTML)."""
-    color = level_color(level)
-    return (
-        f'<span class="sw-pill" style="background:{color}22;color:{color}">'
-        f'<span class="sw-dot" style="background:{color}"></span>'
-        f"{html.escape(level)}</span>"
-    )
-
-
-@dataclass(frozen=True)
-class Row:
-    """Ligne d'un tableau simple : libellé, valeur, pastille de niveau."""
-
-    label: str
-    value: str
-    level: str
+    st.markdown(rows_html, unsafe_allow_html=True)
 
 
 def rows(items: list[Row]) -> None:
@@ -189,19 +151,12 @@ def table(
     colors: list[str] | None = None,
     wrap_last: bool = False,
 ) -> None:
-    """Tableau simple : première colonne à gauche, chiffres alignés à droite.
-
-    Args:
-        headers: Intitulés des colonnes.
-        body: Lignes de cellules déjà formatées.
-        colors: Couleur facultative de chaque colonne (vide : couleur du texte).
-        wrap_last: Dernière colonne en texte libre (aligné à gauche, à la ligne).
-    """
+    """Tableau simple : première colonne à gauche, chiffres à droite."""
     colors = colors or [""] * len(headers)
     head = "".join(f"<th>{html.escape(h)}</th>" for h in headers)
-    rows_html = "".join(
-        "<tr>"
-        + "".join(
+    rows_html = ""
+    for row in body:
+        cells = "".join(
             (
                 f'<td style="color:{c}">{html.escape(v)}</td>'
                 if c
@@ -209,12 +164,43 @@ def table(
             )
             for v, c in zip(row, colors)
         )
-        + "</tr>"
-        for row in body
-    )
+        rows_html += f"<tr>{cells}</tr>"
     css = "sw-table sw-wrap-last" if wrap_last else "sw-table"
     st.markdown(
         f'<table class="{css}"><thead><tr>{head}</tr></thead>'
         f"<tbody>{rows_html}</tbody></table>",
         unsafe_allow_html=True,
     )
+
+
+def note(text: str) -> None:
+    """Petite note grisée sous un graphique ou un tableau (HTML autorisé)."""
+    st.markdown(f'<p class="sw-note">{text}</p>', unsafe_allow_html=True)
+
+
+def friendly_error(error: str | None, status: int | None) -> str:
+    """Message sans jargon ; le détail technique reste sur la page Modèle."""
+    if status is None:
+        return (
+            "Le service de prévision ne répond pas. Les mesures réelles restent "
+            "affichées ; détails techniques sur la page Modèle."
+        )
+    if status == 503:
+        return NO_MODEL
+    if status == 422 and error:
+        detail = error.split(":", 1)[-1].strip()
+        return f"Ces mesures ne peuvent pas être prévues : {detail}"
+    return "Le service de prévision a renvoyé une erreur inattendue."
+
+
+def service_warning(state: ServiceState, forecast: Forecasts) -> None:
+    """Avertit si les prévisions ont échoué ou si le service est indisponible."""
+    if not forecast.ok:
+        message = friendly_error(forecast.error.error, forecast.error.status_code)
+    elif state.online:
+        return
+    elif state.info.ok:
+        message = NO_MODEL
+    else:
+        message = friendly_error(state.info.error, state.info.status_code)
+    st.warning(message, icon=":material/warning:")

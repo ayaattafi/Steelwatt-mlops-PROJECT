@@ -2,7 +2,7 @@
 # Pas de DVC, MLflow, PyTorch ni matplotlib : l'API n'en a pas besoin pour
 # servir le champion actuel (XGBoost). Versions identiques à requirements.txt,
 # pour que le modèle sérialisé se recharge à l'identique.
-pandas==3.1.0
+pandas==2.3.3
 numpy==2.4.6
 scipy==1.17.1
 pyyaml==6.0.3

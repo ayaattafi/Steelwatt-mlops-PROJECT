@@ -9,11 +9,11 @@ CARD: str = "#1A2532"
 CARD_BORDER: str = "#263445"
 TEXT: str = "#E8EDF2"
 MUTED: str = "#8FA3B8"
-FORECAST: str = "#FF7A1A"  # orange acier : prévision
-ACTUAL: str = "#4DA3FF"  # bleu : réel
-ALERT: str = "#F0484A"  # rouge : alertes uniquement
-WARNING: str = "#F2B233"  # jaune : « Attention »
-OK: str = "#3FB68B"  # vert : service en ligne / statut normal
+FORECAST: str = "#FF7A1A"
+ACTUAL: str = "#4DA3FF"
+ALERT: str = "#F0484A"
+WARNING: str = "#F2B233"
+OK: str = "#3FB68B"
 GRID: str = "#263445"
 
 CSS: str = f"""

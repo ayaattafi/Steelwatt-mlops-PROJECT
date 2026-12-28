@@ -1,9 +1,6 @@
 """Page « Modèle » : qui prévoit, avec quelle fiabilité, et l'état technique.
 
-Seule page où les termes techniques (API, routes, messages d'erreur complets)
-sont affichés. Les scores de validation viennent de ``/model-info`` ; la
-fiabilité sur les données affichées est recalculée à partir des prévisions
-renvoyées par l'API.
+Seule page où les termes techniques (API, routes, erreurs complètes) sont affichés.
 """
 
 from __future__ import annotations
@@ -35,38 +32,46 @@ components.banner("Modèle", measurements, state.online, state.horizon)
 
 info = state.info.data if state.info.ok else None
 scores = info["validation_metrics"] if info else {}
+gain = scores.get("gain_vs_persistence")
 
-forecast = None
-if state.online and state.required:
+forecast = services.NO_FORECASTS
+if state.online:
     with st.spinner("Calcul des prévisions sur les données affichées…"):
         forecast = services.forecasts(measurements, state.required)
-pairs = (
-    actual_vs_predicted(measurements, forecast.frame)
-    if forecast is not None and forecast.ok
-    else None
-)
-live = (
-    error_metrics(pairs.rename(columns={"timestamp": "instant"}))
-    if pairs is not None and not pairs.empty
-    else None
-)
+pairs = actual_vs_predicted(measurements, forecast.frame)
+live = error_metrics(pairs) if not pairs.empty else None
 
-gain = scores.get("gain_vs_persistence")
+if info:
+    metric = (info["selection_metric"] or "").removeprefix("val_").upper()
+    model_card = Card(
+        "Modèle en service",
+        info["model_name"],
+        f"v{info['model_version']}" if info["model_version"] else "",
+        f"Choisi sur la {metric} de validation (sept.–oct.)",
+        accent=style.FORECAST,
+    )
+else:
+    model_card = Card(
+        "Modèle en service",
+        NO_DATA,
+        foot="Description indisponible",
+        accent=style.ALERT,
+    )
+
+if live:
+    live_card = Card(
+        "Erreur sur vos données",
+        number(live["mae"]),
+        UNIT,
+        f"MAE sur {live['n']} quarts d'heure affichés",
+        accent=style.FORECAST,
+    )
+else:
+    live_card = Card("Erreur sur vos données", NO_DATA, foot="Nécessite les prévisions")
+
 components.cards(
     [
-        Card(
-            "Modèle en service",
-            info["model_name"] if info else NO_DATA,
-            f"v{info['model_version']}" if info and info["model_version"] else "",
-            (
-                "Choisi sur la "
-                f"{(info['selection_metric'] or '').removeprefix('val_').upper()} "
-                "de validation (sept.–oct.)"
-                if info
-                else "Description indisponible"
-            ),
-            accent=style.FORECAST if info else style.ALERT,
-        ),
+        model_card,
         Card(
             "Erreur moyenne (validation)",
             number(scores["mae"]) if "mae" in scores else NO_DATA,
@@ -81,43 +86,29 @@ components.cards(
             "Erreur réduite par rapport à « dans 1 h = maintenant »",
             accent=style.FORECAST,
         ),
-        Card(
-            "Erreur sur vos données",
-            number(live["mae"]) if live else NO_DATA,
-            UNIT if live else "",
-            (
-                f"MAE sur {live['n']} quarts d'heure affichés"
-                if live
-                else "Nécessite les prévisions"
-            ),
-            accent=style.FORECAST if live else style.MUTED,
-        ),
+        live_card,
     ]
 )
 
 if not state.info.ok:
     st.error(f"Détail technique : {state.info.error}", icon=":material/error:")
-elif forecast is not None and not forecast.ok:
+elif not forecast.ok:
     st.error(f"Détail technique : {forecast.error.error}", icon=":material/error:")
 
 st.write("")
 with st.container(border=True):
     st.markdown("### Réel contre prévu sur les données affichées")
-    if pairs is None or pairs.empty:
-        st.markdown(
-            '<p class="sw-note">Prévisions indisponibles : impossible de comparer.</p>',
-            unsafe_allow_html=True,
-        )
+    if pairs.empty:
+        components.note("Prévisions indisponibles : impossible de comparer.")
     else:
         st.plotly_chart(
             charts.scatter_actual_predicted(pairs),
             width="stretch",
             config=charts.PLOTLY_CONFIG,
         )
-        st.markdown(
-            '<span class="sw-note">Chaque point est un quart d\'heure : plus il est '
-            "proche de la diagonale, meilleure est la prévision.</span>",
-            unsafe_allow_html=True,
+        components.note(
+            "Chaque point est un quart d'heure : plus il est proche de la "
+            "diagonale, meilleure est la prévision."
         )
 
 left, right = st.columns(2)
@@ -130,9 +121,7 @@ with left.container(border=True, height="stretch"):
             wrap_last=True,
         )
     else:
-        st.markdown(
-            '<p class="sw-note">Liste indisponible.</p>', unsafe_allow_html=True
-        )
+        components.note("Liste indisponible.")
 
 with right.container(border=True, height="stretch"):
     st.markdown("### Scores et état technique")
@@ -140,28 +129,23 @@ with right.container(border=True, height="stretch"):
     for key, (label, meaning) in SCORE_HELP.items():
         if key in scores:
             value = scores[key]
-            text = (
-                number(value, 3)
-                if key == "r2"
-                else f"{number(value, 1)} %" if key == "mape" else number(value)
-            )
+            if key == "r2":
+                text = number(value, 3)
+            elif key == "mape":
+                text = f"{number(value, 1)} %"
+            else:
+                text = number(value)
             score_rows.append([label, text, meaning])
     if score_rows:
         components.table(
             ["Score (validation)", "Valeur", "Explication"], score_rows, wrap_last=True
         )
-    technical = [
-        ["Adresse de l'API", api_url()],
-        [
-            "GET /health",
-            (
-                f"{health.data.get('status')} · modèle chargé : "
-                f"{'oui' if health.data.get('model_loaded') else 'non'}"
-                if health.ok
-                else f"échec ({health.status_code or 'injoignable'})"
-            ),
-        ],
-    ]
+    if health.ok:
+        loaded = "oui" if health.data.get("model_loaded") else "non"
+        health_text = f"{health.data.get('status')} · modèle chargé : {loaded}"
+    else:
+        health_text = f"échec ({health.status_code or 'injoignable'})"
+    technical = [["Adresse de l'API", api_url()], ["GET /health", health_text]]
     if info:
         technical += [
             ["Type de modèle", info["model_type"]],

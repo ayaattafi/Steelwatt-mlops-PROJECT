@@ -1,7 +1,4 @@
-"""Page « Analyse » : habitudes de consommation de l'usine.
-
-Tout est calculé sur les mesures réelles (jours complets) : aucune prévision.
-"""
+"""Page « Analyse » : habitudes de consommation, sur les mesures réelles seulement."""
 
 from __future__ import annotations
 
@@ -31,12 +28,32 @@ days = complete_days(measurements)
 split = week_split(measurements)
 night = night_base(measurements)
 
-weekend_foot = "Aucun week-end complet"
-if split.weekend_kwh is not None:
-    weekend_foot = f"Moyenne sur {split.weekend_days} jours"
+if split.weekday_kwh is None:
+    weekday_card = Card("Jour ouvré moyen", NO_DATA, foot="Aucun jour ouvré complet")
+else:
+    weekday_card = Card(
+        "Jour ouvré moyen",
+        number(split.weekday_kwh, 0),
+        "kWh / jour",
+        f"Moyenne sur {split.weekday_days} jours (lun.–ven.)",
+        accent=style.ACTUAL,
+    )
+if split.weekend_kwh is None:
+    weekend_card = Card(
+        "Jour de week-end moyen", NO_DATA, foot="Aucun week-end complet"
+    )
+else:
+    foot = f"Moyenne sur {split.weekend_days} jours"
     if split.weekday_kwh:
         change = 100 * (split.weekend_kwh - split.weekday_kwh) / split.weekday_kwh
-        weekend_foot = f"{number(change, 0, sign=True)} % par rapport à un jour ouvré"
+        foot = f"{number(change, 0, sign=True)} % par rapport à un jour ouvré"
+    weekend_card = Card(
+        "Jour de week-end moyen",
+        number(split.weekend_kwh, 0),
+        "kWh / jour",
+        foot,
+        accent=style.ACTUAL,
+    )
 
 components.cards(
     [
@@ -47,24 +64,8 @@ components.cards(
             f"{len(days)} jours complets analysés",
             accent=style.ACTUAL,
         ),
-        Card(
-            "Jour ouvré moyen",
-            number(split.weekday_kwh, 0) if split.weekday_kwh is not None else NO_DATA,
-            "kWh / jour" if split.weekday_kwh is not None else "",
-            (
-                f"Moyenne sur {split.weekday_days} jours (lun.–ven.)"
-                if split.weekday_kwh is not None
-                else "Aucun jour ouvré complet"
-            ),
-            accent=style.ACTUAL,
-        ),
-        Card(
-            "Jour de week-end moyen",
-            number(split.weekend_kwh, 0) if split.weekend_kwh is not None else NO_DATA,
-            "kWh / jour" if split.weekend_kwh is not None else "",
-            weekend_foot,
-            accent=style.ACTUAL,
-        ),
+        weekday_card,
+        weekend_card,
         Card(
             "Veille de nuit",
             number(night) if night is not None else NO_DATA,
@@ -87,10 +88,9 @@ with st.container(border=True):
         width="stretch",
         config=charts.PLOTLY_CONFIG,
     )
-    st.markdown(
-        '<span class="sw-note">Plus la case est claire, plus l\'usine consomme '
-        "à cette heure-là. Cases vides : jour absent des données.</span>",
-        unsafe_allow_html=True,
+    components.note(
+        "Plus la case est claire, plus l'usine consomme à cette heure-là. "
+        "Cases vides : jour absent des données."
     )
 
 left, right = st.columns(2)
@@ -106,10 +106,9 @@ with right.container(border=True, height="stretch"):
     st.markdown("### Types de charge")
     shares = load_type_shares(measurements)
     if shares is None or shares.empty:
-        st.markdown(
-            '<p class="sw-note">Le fichier ne contient pas le type de charge '
-            "(colonne facultative load_type).</p>",
-            unsafe_allow_html=True,
+        components.note(
+            "Le fichier ne contient pas le type de charge "
+            "(colonne facultative load_type)."
         )
     else:
         st.plotly_chart(

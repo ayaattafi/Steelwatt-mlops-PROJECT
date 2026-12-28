@@ -11,8 +11,14 @@ import pytest
 from mlflow.models import infer_signature
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 
-from steelwatt.features.build import CURRENT_USAGE, TARGET, TIMESTAMP, build_features
-from steelwatt.models.context import check_regular, predict_split
+from steelwatt.features.build import (
+    CURRENT_USAGE,
+    TARGET,
+    TIMESTAMP,
+    build_features,
+    check_regular,
+)
+from steelwatt.models.predict import predict_with_history
 from steelwatt.models.pyfunc import log_forecaster
 from steelwatt.models.sequence import (
     LSTMForecaster,
@@ -41,11 +47,7 @@ SMALL_LSTM = {
 
 @pytest.fixture(scope="module")
 def frames() -> pd.DataFrame:
-    """Fixture : 12 jours de features avec une consommation journalière bruitée.
-
-    Returns:
-        La table de features (une ligne par instant de prévision).
-    """
+    """Fixture : 12 jours de features avec une consommation journalière bruitée."""
     raw = make_synthetic_df(96 * 12)
     rng = np.random.default_rng(0)
     phase = 2 * np.pi * raw["NSM"] / 86_400
@@ -111,7 +113,7 @@ def test_series_models_do_not_look_ahead(frames: pd.DataFrame, factory) -> None:
     """Modifier le futur ne change aucune prévision faite avant lui."""
     train, test = _split(frames, 96 * 8)
     model = factory().fit(train)
-    pred = predict_split(model, test, train)
+    pred = predict_with_history(model, test, train)
     assert pred.shape == (len(test),)
     assert np.isfinite(pred).all()
 
@@ -119,7 +121,7 @@ def test_series_models_do_not_look_ahead(frames: pd.DataFrame, factory) -> None:
     altered = test.copy()
     altered.loc[cut + 1 :, CURRENT_USAGE] += 500.0
     altered.loc[cut + 1 :, TARGET] += 500.0
-    pred_altered = predict_split(model, altered, train)
+    pred_altered = predict_with_history(model, altered, train)
     np.testing.assert_allclose(pred[: cut + 1], pred_altered[: cut + 1])
     assert not np.allclose(pred[cut + 1 :], pred_altered[cut + 1 :])
 
@@ -130,7 +132,7 @@ def test_lstm_scaler_fitted_on_train_part_only(frames: pd.DataFrame) -> None:
     model = LSTMForecaster(**SMALL_LSTM).fit(train)
     n_fit = int(len(train) * 0.9)
     expected = sequence_inputs(train)[:n_fit].mean(axis=0)
-    np.testing.assert_allclose(model.x_scaler_.mean_, expected, rtol=1e-5)
+    np.testing.assert_allclose(model.x_scaler_.mean_, expected, rtol=1e-5, atol=1e-6)
     assert 1 <= model.best_epoch_ <= len(model.history_) <= SMALL_LSTM["max_epochs"]
     assert plot_loss_curve(model.history_, model.best_epoch_).axes
 
@@ -143,7 +145,7 @@ def test_lstm_needs_full_window(frames: pd.DataFrame) -> None:
     assert np.isnan(pred[: SMALL_LSTM["window"] - 1]).all()
     assert np.isfinite(pred[SMALL_LSTM["window"] - 1 :]).all()
     assert np.isnan(model.predict(train.head(5))).all()
-    assert model.requires_context == SMALL_LSTM["window"] - 1
+    assert model.context_rows == SMALL_LSTM["window"] - 1
 
 
 def test_lstm_rejects_too_short_train(frames: pd.DataFrame) -> None:

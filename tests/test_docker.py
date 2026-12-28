@@ -106,10 +106,15 @@ def test_compose_runs_blue_green_behind_nginx() -> None:
         (ROOT / "deploy" / "prometheus.yml").read_text(encoding="utf-8")
     )
     targets = {
-        t for job in prometheus["scrape_configs"] for s in job["static_configs"] for t in s["targets"]
+        t
+        for job in prometheus["scrape_configs"]
+        for s in job["static_configs"]
+        for t in s["targets"]
     }
     assert targets == {"api-blue:8000", "api-green:8000", "pushgateway:9091"}
-    alerts = yaml.safe_load((ROOT / "deploy" / "alerts.yml").read_text(encoding="utf-8"))
+    alerts = yaml.safe_load(
+        (ROOT / "deploy" / "alerts.yml").read_text(encoding="utf-8")
+    )
     rules = {r["alert"]: r["expr"] for g in alerts["groups"] for r in g["rules"]}
     assert rules["DriftShareHigh"] == "steelwatt_drift_share >= 0.30"
     switch = (ROOT / "deploy" / "switch.sh").read_text(encoding="utf-8")

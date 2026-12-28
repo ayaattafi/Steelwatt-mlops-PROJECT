@@ -1,4 +1,4 @@
-"""Détection de dérive : KS et PSI (numériques), χ² (catégorielles), rapport Evidently."""
+"""Détection de dérive : KS et PSI (numériques), χ² (catégorielles), Evidently."""
 
 from __future__ import annotations
 

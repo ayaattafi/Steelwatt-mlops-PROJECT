@@ -18,25 +18,13 @@ HORIZON, LAGS, WINDOW = 4, [1, 4, 96], 4
 
 
 def _build(raw: pd.DataFrame, use_load_type: bool = False) -> pd.DataFrame:
-    """Construit les features avec les paramètres du projet.
-
-    Args:
-        raw: Dataset brut synthétique.
-        use_load_type: Inclure ``Load_Type``.
-
-    Returns:
-        La table de features.
-    """
+    """Construit les features avec les paramètres du projet."""
     return build_features(raw, HORIZON, LAGS, WINDOW, use_load_type)
 
 
 @pytest.fixture
 def raw() -> pd.DataFrame:
-    """Fixture : deux jours et demi de données synthétiques (240 intervalles).
-
-    Returns:
-        Le dataset brut synthétique.
-    """
+    """Fixture : deux jours et demi de données synthétiques (240 intervalles)."""
     return make_synthetic_df(240)
 
 
