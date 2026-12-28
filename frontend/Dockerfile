@@ -25,7 +25,8 @@ ENV PATH="/opt/venv/bin:$PATH" \
     STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
 COPY --from=builder /opt/venv /opt/venv
 WORKDIR /app
-COPY app.py api_client.py mesures.py ui.py exemple_mesures.csv ./
+COPY *.py *.csv ./
+COPY .streamlit ./.streamlit
 COPY views ./views
 
 USER steelwatt

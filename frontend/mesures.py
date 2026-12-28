@@ -14,8 +14,12 @@ import numpy as np
 import pandas as pd
 
 EXAMPLE_CSV: Path = Path(__file__).parent / "exemple_mesures.csv"
+# Exemple du tableau de bord : 4 semaines réelles (décembre 2018).
+DASHBOARD_EXAMPLE_CSV: Path = Path(__file__).parent / "exemple_decembre_2018.csv"
 TIMESTAMP: str = "timestamp"
 USAGE: str = "usage_kwh"
+# Colonne facultative (analyse seulement) : jamais envoyée à l'API.
+LOAD_TYPE: str = "load_type"
 # Colonnes attendues : exactement les champs d'une observation de l'API.
 API_COLUMNS: tuple[str, ...] = (
     TIMESTAMP,
@@ -38,7 +42,8 @@ def read_measurements(source: str | Path | IO[Any]) -> pd.DataFrame:
         source: Chemin ou fichier importé.
 
     Returns:
-        Les mesures, colonnes dans l'ordre de l'API, horodatages convertis.
+        Les mesures, colonnes dans l'ordre de l'API (plus ``load_type`` si
+        elle est présente), horodatages convertis.
 
     Raises:
         CsvFormatError: Si le fichier est vide, illisible ou incomplet.
@@ -55,7 +60,8 @@ def read_measurements(source: str | Path | IO[Any]) -> pd.DataFrame:
         )
     if frame.empty:
         raise CsvFormatError("Le fichier ne contient aucune mesure.")
-    frame = frame[list(API_COLUMNS)].copy()
+    optional = [LOAD_TYPE] if LOAD_TYPE in frame.columns else []
+    frame = frame[[*API_COLUMNS, *optional]].copy()
     try:
         frame[TIMESTAMP] = pd.to_datetime(frame[TIMESTAMP])
     except (ValueError, TypeError) as exc:
@@ -63,7 +69,7 @@ def read_measurements(source: str | Path | IO[Any]) -> pd.DataFrame:
             "La colonne timestamp contient des dates illisibles "
             "(format attendu : 2018-12-31 07:00:00)."
         ) from exc
-    empty_rows = frame.index[frame.isna().any(axis=1)]
+    empty_rows = frame.index[frame[list(API_COLUMNS)].isna().any(axis=1)]
     if len(empty_rows):
         raise CsvFormatError(
             f"Valeurs manquantes à la ligne {empty_rows[0] + 2} du fichier "
@@ -82,7 +88,7 @@ def to_observations(frame: pd.DataFrame) -> list[dict[str, Any]]:
         Une observation par ligne, horodatage au format ISO 8601.
     """
     records = []
-    for row in frame.itertuples(index=False):
+    for row in frame[list(API_COLUMNS)].itertuples(index=False):
         values = row._asdict()
         values[TIMESTAMP] = pd.Timestamp(values[TIMESTAMP]).isoformat()
         records.append(

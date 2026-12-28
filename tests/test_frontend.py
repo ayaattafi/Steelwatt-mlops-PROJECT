@@ -267,7 +267,7 @@ def test_pages_show_message_when_api_is_down(
     app.run()
     app.switch_page(page).run()
     if button:
-        app.button[0].click().run()
+        app.main.button[0].click().run()
     assert not app.exception
     assert any("injoignable" in e.value for e in app.error)
 
@@ -277,7 +277,8 @@ def test_prevision_page_shows_forecast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(ApiClient, "predict", lambda self, obs: PREDICT_RESPONSE)
     app = _app(monkeypatch)
     app.run()
-    app.button[0].click().run()
+    app.switch_page("views/prevision.py").run()
+    app.main.button[0].click().run()
     assert not app.exception
     assert app.metric[0].value == "5,97 kWh"
     assert "31/12/2018 à 08:00" in app.metric[0].label
@@ -304,7 +305,7 @@ def test_journee_page_shows_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     app = _app(monkeypatch)
     app.run()
     app.switch_page("views/journee.py").run()
-    app.button[0].click().run()
+    app.main.button[0].click().run()
     assert not app.exception
     labels = [m.label for m in app.metric]
     assert labels == ["Prévisions", "MAE (erreur moyenne)", "RMSE"]

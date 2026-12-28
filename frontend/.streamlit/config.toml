@@ -1,0 +1,15 @@
+# Thème du tableau de bord SteelWatt (lu par Streamlit dans le dossier de
+# lancement : `cd frontend && streamlit run app.py`).
+# Une couleur principale (bleu) ; la couleur d'alerte (#d9480f) est
+# appliquée par le code (charts.py, ui.py) aux dépassements de seuil.
+
+[theme]
+base = "light"
+primaryColor = "#2a78d6"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f3f5f8"
+textColor = "#1f2328"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false
