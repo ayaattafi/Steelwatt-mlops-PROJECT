@@ -3,6 +3,7 @@
 Routes :
 
 * ``POST /predict`` : prévision à partir des dernières observations ;
+* ``POST /predict/batch`` : une prévision par instant d'une longue séquence ;
 * ``GET /health`` : état du service (200 si le modèle est chargé, 503 sinon) ;
 * ``GET /metrics`` : compteurs au format Prometheus ;
 * ``GET /model-info`` : modèle servi, version et métriques de validation.
@@ -32,6 +33,9 @@ from prometheus_client import (
 )
 
 from steelwatt.api.schemas import (
+    BatchPredictRequest,
+    BatchPredictResponse,
+    ForecastPoint,
     HealthResponse,
     ModelInfoResponse,
     PredictRequest,
@@ -48,8 +52,16 @@ ERRORS = Counter(
     "steelwatt_prediction_errors_total", "Requêtes /predict refusées.", ["reason"]
 )
 LATENCY = Histogram(
-    "steelwatt_prediction_latency_seconds", "Durée de calcul d'une prévision."
+    "steelwatt_prediction_latency_seconds",
+    "Durée de traitement d'une requête de prévision.",
+    ["endpoint"],
 )
+BATCH_SIZE = Histogram(
+    "steelwatt_batch_size",
+    "Nombre de prévisions par requête /predict/batch.",
+    buckets=(1, 10, 50, 100, 250, 500, 1000, 2000),
+)
+PREDICT_PATHS: tuple[str, ...] = ("/predict", "/predict/batch")
 LAST_PREDICTION = Gauge(
     "steelwatt_last_prediction_kwh", "Dernière consommation prévue (kWh)."
 )
@@ -108,7 +120,7 @@ def create_app(service: ModelService | None = None) -> FastAPI:
         request: Request, exc: RequestValidationError
     ) -> JSONResponse:
         """Compte les requêtes refusées par Pydantic, puis répond en 422."""
-        if request.url.path == "/predict":
+        if request.url.path in PREDICT_PATHS:
             ERRORS.labels("invalid_input").inc()
         return await request_validation_exception_handler(request, exc)
 
@@ -147,7 +159,7 @@ def create_app(service: ModelService | None = None) -> FastAPI:
         except NotEnoughObservationsError as exc:
             ERRORS.labels("not_enough_observations").inc()
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        LATENCY.observe(time.perf_counter() - start)
+        LATENCY.labels("predict").observe(time.perf_counter() - start)
         PREDICTIONS.labels(svc.name, str(svc.version)).inc()
         LAST_PREDICTION.set(result.value)
         return PredictResponse(
@@ -156,6 +168,38 @@ def create_app(service: ModelService | None = None) -> FastAPI:
             prediction_kwh=result.value,
             model_name=svc.name,
             model_version=svc.version,
+        )
+
+    @app.post("/predict/batch", response_model=BatchPredictResponse)
+    def predict_batch(
+        payload: BatchPredictRequest, request: Request
+    ) -> BatchPredictResponse:
+        """Prévoit chaque instant d'une séquence qui dispose d'assez de passé."""
+        svc = get_service(request)
+        start = time.perf_counter()
+        try:
+            results = svc.predict_batch(
+                [obs.model_dump() for obs in payload.observations]
+            )
+        except NotEnoughObservationsError as exc:
+            ERRORS.labels("not_enough_observations").inc()
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        LATENCY.labels("predict_batch").observe(time.perf_counter() - start)
+        BATCH_SIZE.observe(len(results))
+        PREDICTIONS.labels(svc.name, str(svc.version)).inc(len(results))
+        LAST_PREDICTION.set(results[-1].value)
+        return BatchPredictResponse(
+            model_name=svc.name,
+            model_version=svc.version,
+            n_predictions=len(results),
+            predictions=[
+                ForecastPoint(
+                    timestamp=r.timestamp.to_pydatetime(),
+                    target_timestamp=r.target_timestamp.to_pydatetime(),
+                    prediction_kwh=r.value,
+                )
+                for r in results
+            ],
         )
 
     @app.get("/metrics")

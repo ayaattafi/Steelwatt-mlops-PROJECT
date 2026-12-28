@@ -178,15 +178,15 @@ class ModelService:
             frame[col] = calendar[col].to_numpy()
         return frame
 
-    def predict(self, observations: list[dict[str, Any]]) -> Prediction:
-        """Prévoit la consommation 1 h après la dernière observation.
+    def _features(self, observations: list[dict[str, Any]]) -> pd.DataFrame:
+        """Calcule les features complètes (sans retard manquant) des observations.
 
         Args:
             observations: Observations consécutives, de la plus ancienne à la
                 plus récente.
 
         Returns:
-            La prévision (positive ou nulle).
+            Une ligne de features par observation qui a assez de passé.
 
         Raises:
             NotEnoughObservationsError: Si la séquence est trop courte.
@@ -202,10 +202,61 @@ class ModelService:
         features = compute_features(
             frame, p["horizon"], p["lags"], p["rolling_window"], p["use_load_type"]
         )
-        features = features.dropna(subset=self.features).reset_index(drop=True)
+        return features.dropna(subset=self.features).reset_index(drop=True)
+
+    def predict(self, observations: list[dict[str, Any]]) -> Prediction:
+        """Prévoit la consommation 1 h après la **dernière** observation.
+
+        Args:
+            observations: Observations consécutives, de la plus ancienne à la
+                plus récente.
+
+        Returns:
+            La prévision (positive ou nulle).
+
+        Raises:
+            NotEnoughObservationsError: Si la séquence est trop courte.
+        """
+        features = self._features(observations)
         # Dernière ligne + contexte éventuel (0 pour un modèle tabulaire).
         rows = features.tail(1 + getattr(self.model, "requires_context", 0))
-        value = float(np.asarray(predict_split(self.model, rows))[-1])
-        last = features.iloc[-1]
-        # Une consommation ne peut pas être négative.
-        return Prediction(last[TIMESTAMP], last[TARGET_TIMESTAMP], max(value, 0.0))
+        return self._to_predictions(rows, predict_split(self.model, rows))[-1]
+
+    def predict_batch(self, observations: list[dict[str, Any]]) -> list[Prediction]:
+        """Prévoit, en un seul calcul, chaque instant qui a assez de passé.
+
+        Avec ``n`` observations, on obtient ``n - required_observations + 1``
+        prévisions : la première pour l'instant où l'historique devient
+        suffisant, la dernière pour la dernière observation. Chaque prévision
+        n'utilise que les observations antérieures ou égales à son instant.
+
+        Args:
+            observations: Observations consécutives, de la plus ancienne à la
+                plus récente.
+
+        Returns:
+            Les prévisions dans l'ordre chronologique.
+
+        Raises:
+            NotEnoughObservationsError: Si la séquence est trop courte.
+        """
+        features = self._features(observations)
+        context = getattr(self.model, "requires_context", 0)
+        values = np.asarray(predict_split(self.model, features))
+        # Les premières lignes servent seulement de contexte aux modèles de séquence.
+        return self._to_predictions(features.iloc[context:], values[context:])
+
+    @staticmethod
+    def _to_predictions(rows: pd.DataFrame, values: Any) -> list[Prediction]:
+        """Associe chaque prévision à ses horodatages, bornée à 0 kWh.
+
+        Une consommation ne peut pas être négative : les rares prévisions
+        négatives du modèle sont ramenées à 0.
+        """
+        values = np.asarray(values, dtype=float)[-len(rows) :]
+        return [
+            Prediction(ts, target, max(float(value), 0.0))
+            for ts, target, value in zip(
+                rows[TIMESTAMP], rows[TARGET_TIMESTAMP], values
+            )
+        ]

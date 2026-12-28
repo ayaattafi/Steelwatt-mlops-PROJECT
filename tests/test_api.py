@@ -235,3 +235,102 @@ def test_calendar_columns_follow_dataset_convention() -> None:
         "Weekend",
         "Weekend",
     ]
+
+
+def test_predict_batch_matches_single_predictions(
+    client: TestClient, raw: pd.DataFrame, features: pd.DataFrame, service: ModelService
+) -> None:
+    """Chaque prévision du lot égale /predict sur la même fenêtre et le pipeline."""
+    end, n = 400, 120
+    response = client.post(
+        "/predict/batch", json={"observations": _observations(raw, end, n)}
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["n_predictions"] == n - 97 + 1 == len(body["predictions"])
+    stamps = [pd.Timestamp(p["timestamp"]) for p in body["predictions"]]
+    assert stamps == list(raw["ts"].iloc[end - len(stamps) + 1 : end + 1])
+    for offset in (0, 11, len(stamps) - 1):  # premier, milieu, dernier
+        point = body["predictions"][offset]
+        row_end = end - len(stamps) + 1 + offset
+        single = client.post(
+            "/predict", json={"observations": _observations(raw, row_end, 97)}
+        ).json()
+        assert point["prediction_kwh"] == pytest.approx(single["prediction_kwh"])
+        row = features[features["timestamp"] == stamps[offset]]
+        expected = max(float(service.model.predict(row)[0]), 0.0)
+        assert point["prediction_kwh"] == pytest.approx(expected)
+
+
+def test_predict_batch_with_minimum_length_gives_one_prediction(
+    client: TestClient, raw: pd.DataFrame
+) -> None:
+    """Avec exactement 97 observations, le lot contient une seule prévision."""
+    response = client.post(
+        "/predict/batch", json={"observations": _observations(raw, 300, 97)}
+    )
+    assert response.json()["n_predictions"] == 1
+
+
+def test_predict_batch_rejects_invalid_input(
+    client: TestClient, raw: pd.DataFrame
+) -> None:
+    """Le lot applique les mêmes règles : trop court ou troué = 422."""
+    short = client.post(
+        "/predict/batch", json={"observations": _observations(raw, 300, 50)}
+    )
+    assert short.status_code == 422
+    assert "au moins 97" in short.json()["detail"]
+    observations = _observations(raw, 300, 150)
+    observations.pop(40)
+    gap = client.post("/predict/batch", json={"observations": observations})
+    assert gap.status_code == 422
+
+
+def test_predict_batch_rejects_too_many_observations(client: TestClient) -> None:
+    """Au-delà de 2 000 observations, la requête est refusée (protection mémoire)."""
+    start = pd.Timestamp("2018-01-01 00:15")
+    observations = [
+        {
+            "timestamp": (start + i * pd.Timedelta(minutes=15)).isoformat(),
+            "usage_kwh": 1.0,
+            "lagging_reactive_power_kvarh": 0.0,
+            "leading_reactive_power_kvarh": 0.0,
+            "lagging_power_factor": 90.0,
+            "leading_power_factor": 100.0,
+        }
+        for i in range(2_001)
+    ]
+    response = client.post("/predict/batch", json={"observations": observations})
+    assert response.status_code == 422
+
+
+def test_predict_batch_updates_metrics(client: TestClient, raw: pd.DataFrame) -> None:
+    """Le lot compte toutes ses prévisions et sa taille dans /metrics."""
+
+    def predictions_total() -> float:
+        for line in client.get("/metrics").text.splitlines():
+            if line.startswith('steelwatt_predictions_total{model="ridge"'):
+                return float(line.split()[-1])
+        return 0.0
+
+    before = predictions_total()
+    client.post("/predict/batch", json={"observations": _observations(raw, 400, 106)})
+    assert predictions_total() == before + 10
+    text = client.get("/metrics").text
+    assert "steelwatt_batch_size_count" in text
+    assert (
+        'steelwatt_prediction_latency_seconds_count{endpoint="predict_batch"}' in text
+    )
+
+
+def test_lstm_service_batch(raw: pd.DataFrame, features: pd.DataFrame) -> None:
+    """Un LSTM servi prévoit en lot, et sa dernière prévision égale /predict."""
+    lstm = LSTMForecaster(window=16, hidden_size=4, max_epochs=1, random_state=0)
+    svc = ModelService(lstm.fit(features), FEATURES, {"champion": "lstm"})
+    n = svc.required_observations + 9
+    observations = _observations(raw, 450, n)
+    results = svc.predict_batch(observations)
+    assert len(results) == 10
+    assert all(np.isfinite(r.value) for r in results)
+    assert results[-1].value == pytest.approx(svc.predict(observations).value)

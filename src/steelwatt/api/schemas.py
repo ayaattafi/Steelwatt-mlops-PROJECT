@@ -58,6 +58,35 @@ class PredictRequest(BaseModel):
         return self
 
 
+class BatchPredictRequest(PredictRequest):
+    """Longue séquence d'observations, pour prévoir de nombreux instants d'un coup.
+
+    Mêmes règles que ``/predict`` (pas de 15 min, bornes physiques). Avec ``n``
+    observations, l'API renvoie ``n - required_observations + 1`` prévisions :
+    une pour chaque instant qui dispose d'assez de passé. Exemple : 192
+    observations donnent 96 prévisions, soit une journée au pas de 15 min.
+    """
+
+
+class ForecastPoint(BaseModel):
+    """Une prévision d'un lot."""
+
+    timestamp: datetime = Field(description="Instant de la prévision (t).")
+    target_timestamp: datetime = Field(description="Instant prévu (t + 1 h).")
+    prediction_kwh: float = Field(ge=0)
+
+
+class BatchPredictResponse(BaseModel):
+    """Prévisions renvoyées par ``/predict/batch``, dans l'ordre chronologique."""
+
+    model_config = ConfigDict(protected_namespaces=())
+
+    model_name: str
+    model_version: str | None
+    n_predictions: int
+    predictions: list[ForecastPoint]
+
+
 class PredictResponse(BaseModel):
     """Prévision renvoyée par ``/predict``."""
 
