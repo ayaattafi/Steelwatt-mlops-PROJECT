@@ -334,3 +334,16 @@ def test_lstm_service_batch(raw: pd.DataFrame, features: pd.DataFrame) -> None:
     assert len(results) == 10
     assert all(np.isfinite(r.value) for r in results)
     assert results[-1].value == pytest.approx(svc.predict(observations).value)
+
+
+def test_missing_library_does_not_crash_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bibliothèque absente (ex. LSTM sans PyTorch) : le serveur démarre, 503."""
+
+    def fail() -> ModelService:
+        raise ModuleNotFoundError("No module named 'torch'")
+
+    monkeypatch.setattr(ModelService, "from_files", staticmethod(fail))
+    with TestClient(create_app()) as client:
+        assert client.get("/health").status_code == 503

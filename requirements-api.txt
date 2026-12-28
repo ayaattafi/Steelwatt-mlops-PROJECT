@@ -1,0 +1,17 @@
+# Dépendances du SERVICE de prévision uniquement (image Docker de l'API).
+# Pas de DVC, MLflow, PyTorch ni matplotlib : l'API n'en a pas besoin pour
+# servir le champion actuel (XGBoost). Versions identiques à requirements.txt,
+# pour que le modèle sérialisé se recharge à l'identique.
+pandas==3.1.0
+numpy==2.4.6
+scipy==1.17.1
+pyyaml==6.0.3
+joblib==1.6.0
+scikit-learn==1.9.1
+# Variante CPU de XGBoost : même module « xgboost », sans la bibliothèque
+# GPU NVIDIA (~200 Mo) inutile ici.
+xgboost-cpu==3.2.0
+fastapi==0.150.0
+uvicorn==0.54.0
+pydantic==2.14.1
+prometheus-client==0.26.0

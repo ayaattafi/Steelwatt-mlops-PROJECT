@@ -89,6 +89,14 @@ def create_app(service: ModelService | None = None) -> FastAPI:
         if loaded is None:
             try:
                 loaded = ModelService.from_files()
+            except ImportError as exc:
+                # Ex. champion LSTM dans une image construite sans PyTorch.
+                logger.error(
+                    "Modèle non chargé, bibliothèque absente (%s). Pour un modèle "
+                    "de séries temporelles, construire l'image avec "
+                    "--build-arg WITH_SERIES=true.",
+                    exc,
+                )
             except (OSError, ValueError, KeyError) as exc:
                 # Le serveur démarre quand même : /health signale l'indisponibilité.
                 logger.error("Modèle non chargé : %s", exc)
