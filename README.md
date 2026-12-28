@@ -121,25 +121,38 @@ les chemins se règlent avec `MODEL_PATH`, `TRAIN_REPORT_PATH` et `PARAMS_PATH`.
 
 ## Front Streamlit
 
-Interface en français qui appelle **uniquement l'API** : elle ne charge pas le
-modèle et ne calcule aucune feature.
+Tableau de bord sombre de « salle de contrôle » pour le responsable énergie,
+en français. Il appelle **uniquement l'API** : il ne charge pas le modèle et
+ne calcule aucune prévision lui-même.
 
 ```bash
 uvicorn steelwatt.api.main:app --port 8000                 # terminal 1 : l'API
-API_URL=http://localhost:8000 streamlit run frontend/app.py  # terminal 2 : le front
+cd frontend && API_URL=http://localhost:8000 streamlit run app.py  # terminal 2 (thème appliqué)
 ```
+
+Chaque page suit le même plan : bandeau (période, état du service, horizon lu
+dans `/model-info`), 4 chiffres clés, un grand graphique, puis 2 blocs de
+détail. Les résultats s'affichent dès l'ouverture, sans bouton.
 
 | Page | Contenu |
 |---|---|
-| Prévision | CSV importé ou exemple fourni → `/predict` → consommation prévue à t + 1 h |
-| Journée | `/predict/batch` → courbe réel / prévu, MAE et RMSE sur les instants dont le réel est connu |
-| État | `/health` et `/model-info` : modèle, version, scores de validation |
+| Accueil | consommation actuelle, prévision à t + 1 h, variation, pic 24 h ; courbe 24 h ; 3 constats calculés ; énergie par jour |
+| Prévision | jauge, **seuil d'alerte réglable** (prévision ≥ seuil → « Alerte », ≥ 80 % → « Attention ») ; heure à venir ; dépassements sur 7 jours |
+| Journée | choix du jour, réel / prévu, MAE et RMSE, erreur par heure, 5 plus gros écarts, export CSV |
+| Analyse | carte de chaleur heure × jour, semaine / week-end, veille de nuit, types de charge |
+| Coût et CO2 | tarifs heures pleines / creuses et facteur CO2 saisis par l'utilisateur ; **estimations** |
+| Modèle | scores de validation expliqués, erreur sur les données affichées, variables, état technique |
 
-Format du CSV : les colonnes de l'API (`timestamp`, `usage_kwh`,
+Les données sont choisies une seule fois dans le menu latéral : l'exemple de
+4 semaines (`frontend/exemple_tableau_de_bord.csv`) est chargé par défaut, ou
+un CSV importé avec les colonnes de l'API (`timestamp`, `usage_kwh`,
 `lagging_reactive_power_kvarh`, `leading_reactive_power_kvarh`,
-`lagging_power_factor`, `leading_power_factor`), une ligne par quart d'heure ;
-exemple : `frontend/exemple_mesures.csv`. Si l'API est arrêtée ou refuse les
-données (422), un message clair en français est affiché.
+`lagging_power_factor`, `leading_power_factor`) et, en option, `load_type`
+(jamais envoyée à l'API). L'API accepte 2 000 mesures par requête : le front
+découpe en lots qui se chevauchent de `required_observations - 1` mesures,
+sans doublon ni trou. Les réponses sont gardées 60 s (15 s en cas d'échec).
+Hors page Modèle, aucun terme technique n'est affiché ; si l'API est arrêtée,
+les mesures réelles restent visibles et les prévisions affichent « — ».
 
 ## Docker
 
@@ -170,7 +183,7 @@ steelwatt-mlops/
 │   └── processed/             # features, train / val / prod (sorties DVC)
 ├── models/model.joblib        # champion (sortie DVC)
 ├── examples/                  # exemples de requêtes /predict et /predict/batch
-├── frontend/                  # front Streamlit (pages, client de l'API, exemple CSV, Dockerfile)
+├── frontend/                  # tableau de bord Streamlit (views/, composants, client de l'API, Dockerfile)
 ├── Dockerfile                 # image de l'API (multi-stage, non-root)
 ├── docker-compose.yml         # API + front
 ├── requirements-api.txt       # dépendances réduites de l'image de l'API
