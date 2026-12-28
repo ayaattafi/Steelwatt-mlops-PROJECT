@@ -141,6 +141,25 @@ Format du CSV : les colonnes de l'API (`timestamp`, `usage_kwh`,
 exemple : `frontend/exemple_mesures.csv`. Si l'API est arrêtée ou refuse les
 données (422), un message clair en français est affiché.
 
+## Docker
+
+```bash
+docker compose up --build   # API : http://localhost:8000/docs — front : http://localhost:8501
+docker compose down
+```
+
+| Image | Contenu | Points clés |
+|---|---|---|
+| `steelwatt-api` (`Dockerfile`) | API + champion (`models/model.joblib`) | multi-stage `python:3.11-slim`, dépendances réduites (`requirements-api.txt`, `xgboost-cpu`), utilisateur non-root (uid 10001), `HEALTHCHECK` sur `/health` |
+| `steelwatt-front` (`frontend/Dockerfile`) | front Streamlit | multi-stage, non-root, `HEALTHCHECK` sur `/_stcore/health`, `API_URL=http://api:8000` |
+
+Le front ne démarre qu'une fois l'API déclarée saine (`depends_on: service_healthy`).
+Le modèle est copié dans l'image : une image = une version du modèle, ce qui
+prépare le déploiement Blue-Green. Il faut donc avoir `models/model.joblib`
+(`dvc pull` ou `dvc repro`) avant de construire. Si le champion devient un
+modèle de séries temporelles : `docker build --build-arg WITH_SERIES=true -t steelwatt-api .`
+(ajoute PyTorch CPU et statsmodels). Ports publiés réglables : `API_PORT`, `FRONT_PORT`.
+
 ## Structure du dépôt
 
 ```
@@ -151,7 +170,10 @@ steelwatt-mlops/
 │   └── processed/             # features, train / val / prod (sorties DVC)
 ├── models/model.joblib        # champion (sortie DVC)
 ├── examples/                  # exemples de requêtes /predict et /predict/batch
-├── frontend/                  # front Streamlit (pages, client de l'API, exemple CSV)
+├── frontend/                  # front Streamlit (pages, client de l'API, exemple CSV, Dockerfile)
+├── Dockerfile                 # image de l'API (multi-stage, non-root)
+├── docker-compose.yml         # API + front
+├── requirements-api.txt       # dépendances réduites de l'image de l'API
 ├── notebooks/
 │   └── 01_eda_check.ipynb     # vérification Load_Type / fuite de cible
 ├── reports/
