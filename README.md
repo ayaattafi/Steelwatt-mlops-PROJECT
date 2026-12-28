@@ -119,6 +119,28 @@ LSTM de 96 pas. Exemples complets : `examples/predict_request.json` et
 Le modèle chargé est `models/model.joblib` (copie DVC du champion du registry) ;
 les chemins se règlent avec `MODEL_PATH`, `TRAIN_REPORT_PATH` et `PARAMS_PATH`.
 
+## Front Streamlit
+
+Interface en français qui appelle **uniquement l'API** : elle ne charge pas le
+modèle et ne calcule aucune feature.
+
+```bash
+uvicorn steelwatt.api.main:app --port 8000                 # terminal 1 : l'API
+API_URL=http://localhost:8000 streamlit run frontend/app.py  # terminal 2 : le front
+```
+
+| Page | Contenu |
+|---|---|
+| Prévision | CSV importé ou exemple fourni → `/predict` → consommation prévue à t + 1 h |
+| Journée | `/predict/batch` → courbe réel / prévu, MAE et RMSE sur les instants dont le réel est connu |
+| État | `/health` et `/model-info` : modèle, version, scores de validation |
+
+Format du CSV : les colonnes de l'API (`timestamp`, `usage_kwh`,
+`lagging_reactive_power_kvarh`, `leading_reactive_power_kvarh`,
+`lagging_power_factor`, `leading_power_factor`), une ligne par quart d'heure ;
+exemple : `frontend/exemple_mesures.csv`. Si l'API est arrêtée ou refuse les
+données (422), un message clair en français est affiché.
+
 ## Structure du dépôt
 
 ```
@@ -129,6 +151,7 @@ steelwatt-mlops/
 │   └── processed/             # features, train / val / prod (sorties DVC)
 ├── models/model.joblib        # champion (sortie DVC)
 ├── examples/                  # exemples de requêtes /predict et /predict/batch
+├── frontend/                  # front Streamlit (pages, client de l'API, exemple CSV)
 ├── notebooks/
 │   └── 01_eda_check.ipynb     # vérification Load_Type / fuite de cible
 ├── reports/
