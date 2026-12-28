@@ -1,9 +1,6 @@
 """Flux de production simulé : un jour de mesures (nov. – déc.) envoyé à l'API."""
 
-from __future__ import annotations
-
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pandas as pd
@@ -13,11 +10,11 @@ from steelwatt.data.validate import STEP
 from steelwatt.features.build import TARGET_TIMESTAMP, TIMESTAMP
 from steelwatt.monitoring.simulator import DriftSimulator
 
-ROWS_PER_DAY: int = int(pd.Timedelta(days=1) / STEP)
-COLUMN_TO_FIELD: dict[str, str] = {v: k for k, v in FIELD_TO_COLUMN.items()}
+ROWS_PER_DAY = int(pd.Timedelta(days=1) / STEP)
+COLUMN_TO_FIELD = {column: field for field, column in FIELD_TO_COLUMN.items()}
 
 
-def to_observations(frame: pd.DataFrame) -> list[dict[str, Any]]:
+def to_observations(frame: pd.DataFrame) -> list:
     """Convertit des lignes de features en observations JSON pour l'API."""
     obs = frame[[TIMESTAMP, *COLUMN_TO_FIELD]].rename(columns=COLUMN_TO_FIELD)
     obs[TIMESTAMP] = obs[TIMESTAMP].dt.strftime("%Y-%m-%dT%H:%M:%S")
@@ -40,12 +37,12 @@ def run_production_day(
     if start + ROWS_PER_DAY > len(frames):
         raise ValueError("Période de production épuisée.")
 
+    # L'API a besoin d'un peu de passé avant la première prévision du jour.
     info = client.get("/model-info")
     info.raise_for_status()
     required = info.json()["required_observations"]
-    window = DriftSimulator(intensity).apply(
-        frames.iloc[start - required + 1 : start + ROWS_PER_DAY]
-    )
+    window = frames.iloc[start - required + 1 : start + ROWS_PER_DAY]
+    window = DriftSimulator(intensity).apply(window)
     response = client.post(
         "/predict/batch", json={"observations": to_observations(window)}
     )

@@ -1,5 +1,5 @@
 # docker compose up --build
-#   front       http://localhost:8501
+#   front       http://localhost:8080        (fichiers statiques, /api/ -> proxy de l'API)
 #   API (nginx) http://localhost:8000/docs   -> api-blue ou api-green
 #   Prometheus  http://localhost:9090        Pushgateway http://localhost:9091
 # Bascule blue/green : deploy/switch.sh
@@ -39,10 +39,8 @@ services:
     build:
       context: ./frontend
     image: steelwatt-front:latest
-    environment:
-      API_URL: http://nginx:80
     ports:
-      - "${FRONT_PORT:-8501}:8501"
+      - "${FRONT_PORT:-8080}:8080"
     depends_on:
       - nginx
     restart: unless-stopped

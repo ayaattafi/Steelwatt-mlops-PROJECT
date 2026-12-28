@@ -37,6 +37,7 @@ dependencies = [
     "httpx>=0.27",
     "scipy>=1.12",
     "prefect>=3",
+    "sqlalchemy<2.1",
     "evidently>=0.7",
 ]
 
@@ -59,7 +60,7 @@ target-version = ["py311"]
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
-pythonpath = ["src", "frontend"]
+pythonpath = ["src"]
 addopts = "-ra --strict-markers"
 
 [tool.coverage.run]

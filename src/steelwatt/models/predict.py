@@ -9,15 +9,12 @@ leur passe la fin de la période d'avant (uniquement du passé).
 import numpy as np
 import pandas as pd
 
-from steelwatt.models.sequence import LSTMForecaster
-from steelwatt.models.statistical import ArimaFourierForecaster
-
-SEQUENCE_MODELS = (LSTMForecaster, ArimaFourierForecaster)
-
 
 def context_rows(model) -> int:
     """Lignes passées dont le modèle a besoin avant sa première prévision."""
-    if isinstance(model, SEQUENCE_MODELS):
+    # Seuls les modèles de séquence (LSTM, ARIMA) ont cet attribut : on évite
+    # ainsi d'importer torch dans l'image API quand le champion est tabulaire.
+    if hasattr(model, "context_rows"):
         return model.context_rows
     return 0
 

@@ -1,7 +1,5 @@
 """Fixtures partagées : petits DataFrames synthétiques au format du dataset UCI."""
 
-from __future__ import annotations
-
 import pandas as pd
 import pytest
 

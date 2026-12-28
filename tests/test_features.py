@@ -1,7 +1,5 @@
 """Tests de la construction des features : exactitude et absence de fuite."""
 
-from __future__ import annotations
-
 import pandas as pd
 import pytest
 

@@ -122,15 +122,16 @@ LSTM de 96 pas. Exemples complets : `examples/predict_request.json` et
 Le modèle chargé est `models/model.joblib` (copie DVC du champion du registry) ;
 les chemins se règlent avec `MODEL_PATH`, `TRAIN_REPORT_PATH` et `PARAMS_PATH`.
 
-## Front Streamlit
+## Front web
 
 Tableau de bord sombre de « salle de contrôle » pour le responsable énergie,
-en français. Il appelle **uniquement l'API** : il ne charge pas le modèle et
-ne calcule aucune prévision lui-même.
+en français. C'est un site statique (HTML, CSS, JavaScript et Chart.js, sans
+framework ni étape de build) servi par Nginx : il appelle **uniquement l'API**
+via le préfixe `/api/` que Nginx relaie vers le proxy blue/green, et ne calcule
+aucune prévision lui-même.
 
 ```bash
-uvicorn steelwatt.api.main:app --port 8000                 # terminal 1 : l'API
-cd frontend && API_URL=http://localhost:8000 streamlit run app.py  # terminal 2 (thème appliqué)
+docker compose up -d front        # http://localhost:8080 (l'API et son proxy sont lancés avec)
 ```
 
 Chaque page suit le même plan : bandeau (période, état du service, horizon lu
@@ -140,27 +141,31 @@ détail. Les résultats s'affichent dès l'ouverture, sans bouton.
 | Page | Contenu |
 |---|---|
 | Accueil | consommation actuelle, prévision à t + 1 h, variation, pic 24 h ; courbe 24 h ; 3 constats calculés ; énergie par jour |
-| Prévision | jauge, **seuil d'alerte réglable** (prévision ≥ seuil → « Alerte », ≥ 80 % → « Attention ») ; heure à venir ; dépassements sur 7 jours |
+| Prévision | **seuil d'alerte réglable** (prévision ≥ seuil → « Alerte », ≥ 80 % → « Attention ») ; heure à venir ; dépassements sur 7 jours |
 | Journée | choix du jour, réel / prévu, MAE et RMSE, erreur par heure, 5 plus gros écarts, export CSV |
 | Analyse | carte de chaleur heure × jour, semaine / week-end, veille de nuit, types de charge |
 | Coût et CO2 | tarifs heures pleines / creuses et facteur CO2 saisis par l'utilisateur ; **estimations** |
 | Modèle | scores de validation expliqués, erreur sur les données affichées, variables, état technique |
 
-Les données sont choisies une seule fois dans le menu latéral : l'exemple de
-4 semaines (`frontend/exemple_tableau_de_bord.csv`) est chargé par défaut, ou
-un CSV importé avec les colonnes de l'API (`timestamp`, `usage_kwh`,
+Les données sont choisies dans le menu latéral : l'exemple de 4 semaines
+(`frontend/exemple_tableau_de_bord.csv`) est chargé par défaut, ou un CSV
+importé avec les colonnes de l'API (`timestamp`, `usage_kwh`,
 `lagging_reactive_power_kvarh`, `leading_reactive_power_kvarh`,
 `lagging_power_factor`, `leading_power_factor`) et, en option, `load_type`
 (jamais envoyée à l'API). L'API accepte 2 000 mesures par requête : le front
 découpe en lots qui se chevauchent de `required_observations - 1` mesures,
-sans doublon ni trou. Les réponses sont gardées 60 s (15 s en cas d'échec).
-Hors page Modèle, aucun terme technique n'est affiché ; si l'API est arrêtée,
-les mesures réelles restent visibles et les prévisions affichent « — ».
+sans doublon ni trou. Hors page Modèle, aucun terme technique n'est affiché ;
+si l'API est arrêtée, les mesures réelles restent visibles et les prévisions
+affichent « — ».
+
+Fichiers : `frontend/index.html`, `style.css`, `js/app.js` (navigation et
+chargement des données), `js/api.js` (appels à l'API), `js/csv.js`,
+`js/analyses.js` (calculs), `js/charts.js`, `js/ui.js` et `js/pages/*.js`.
 
 ## Docker et déploiement blue/green
 
 ```bash
-docker compose up --build   # API : http://localhost:8000/docs — front : http://localhost:8501
+docker compose up --build   # API : http://localhost:8000/docs — front : http://localhost:8080
 deploy/switch.sh            # déploie le champion courant sur la couleur inactive puis bascule
 docker compose down
 ```
@@ -169,7 +174,7 @@ docker compose down
 |---|---|---|
 | `api-blue`, `api-green` (`Dockerfile`) | API + champion (`models/model.joblib`) | multi-stage `python:3.11-slim`, dépendances réduites (`requirements-api.txt`, `xgboost-cpu`), non-root (uid 10001), `HEALTHCHECK` sur `/health` |
 | `nginx` (`deploy/nginx.conf.template`) | reverse-proxy sur le port 8000 | route vers `api-${ACTIVE}` (bleu par défaut), résolution DNS à chaque requête |
-| `front` (`frontend/Dockerfile`) | front Streamlit | multi-stage, non-root, `API_URL=http://nginx:80` |
+| `front` (`frontend/Dockerfile`) | front web statique | `nginx-unprivileged` (non-root), `/api/` relayé vers `nginx:80` |
 | `prometheus` (`deploy/prometheus.yml`, `deploy/alerts.yml`) | http://localhost:9090 | scrape des deux API et du Pushgateway, règles d'alerte |
 | `pushgateway` | http://localhost:9091 | reçoit les métriques du flow de monitoring |
 
@@ -187,6 +192,14 @@ recharge Nginx : aucune coupure. Ports publiés réglables : `API_PORT`,
 python -m steelwatt.monitoring.flows production --intensity critical --days 7
 python -m steelwatt.monitoring.flows monitoring [--deploy]
 python -m steelwatt.monitoring.flows serve [--deploy]    # CRON (params.yaml)
+```
+
+Sans serveur Prefect, chaque commande démarre un serveur temporaire. Pour
+suivre les runs dans l'interface et laisser tourner les CRON :
+
+```bash
+prefect server start                                   # http://127.0.0.1:4200
+PREFECT_API_URL=http://127.0.0.1:4200/api python -m steelwatt.monitoring.flows serve
 ```
 
 | Flow | Rôle |
@@ -221,7 +234,7 @@ steelwatt-mlops/
 ├── deploy/                    # nginx (blue/green), prometheus, alertes, switch.sh
 ├── models/model.joblib        # champion (sortie DVC)
 ├── examples/                  # exemples de requêtes /predict et /predict/batch
-├── frontend/                  # tableau de bord Streamlit (views/, composants, client de l'API, Dockerfile)
+├── frontend/                  # tableau de bord web statique (index.html, js/, nginx.conf.template, Dockerfile)
 ├── Dockerfile                 # image de l'API (multi-stage, non-root)
 ├── docker-compose.yml         # api-blue, api-green, nginx, front, prometheus, pushgateway
 ├── requirements-api.txt       # dépendances réduites de l'image de l'API

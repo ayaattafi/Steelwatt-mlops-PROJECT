@@ -1,7 +1,5 @@
 """Tests du module de validation sur DataFrames synthétiques (sans réseau)."""
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

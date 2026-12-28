@@ -1,7 +1,5 @@
 """Tests des modèles de séries temporelles (ARIMA-Fourier, LSTM) et du contexte."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import mlflow

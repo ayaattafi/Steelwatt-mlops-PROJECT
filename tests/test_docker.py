@@ -5,9 +5,10 @@ règles de sécurité et de légèreté sont bien écrites dans les fichiers. La
 construction réelle est vérifiée avec ``docker build`` / ``docker compose up``.
 """
 
-from __future__ import annotations
-
+import json
 import re
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -32,14 +33,25 @@ def _instructions(path: Path) -> list[tuple[str, str]]:
     return rows
 
 
-@pytest.mark.parametrize("name", DOCKERFILES)
-def test_image_is_multi_stage_and_slim(name: str) -> None:
+def test_api_image_is_multi_stage_and_slim() -> None:
     """Deux étapes, toutes deux sur python:3.11-slim."""
-    stages = [rest for kw, rest in _instructions(DOCKERFILES[name]) if kw == "FROM"]
+    stages = [rest for kw, rest in _instructions(DOCKERFILES["api"]) if kw == "FROM"]
     assert len(stages) >= 2
     assert all(stage.startswith("python:3.11-slim") for stage in stages)
-    copies = [rest for kw, rest in _instructions(DOCKERFILES[name]) if kw == "COPY"]
+    copies = [rest for kw, rest in _instructions(DOCKERFILES["api"]) if kw == "COPY"]
     assert any(c.startswith("--from=builder") for c in copies)
+
+
+def test_front_image_is_static_nginx() -> None:
+    """Le front est un site statique servi par Nginx, sans Python."""
+    rows = _instructions(DOCKERFILES["front"])
+    stages = [rest for kw, rest in rows if kw == "FROM"]
+    assert stages == ["nginxinc/nginx-unprivileged:1.27-alpine"]
+    assert not any(kw == "RUN" for kw, _ in rows)
+    template = (ROOT / "frontend" / "nginx.conf.template").read_text(encoding="utf-8")
+    assert "location /api/" in template and "${API_UPSTREAM}/" in template
+    index = (ROOT / "frontend" / "index.html").read_text(encoding="utf-8")
+    assert 'src="js/app.js"' in index
 
 
 @pytest.mark.parametrize("name", DOCKERFILES)
@@ -50,7 +62,7 @@ def test_image_runs_as_non_root(name: str) -> None:
     assert users[-1] not in ("root", "0")
 
 
-@pytest.mark.parametrize(("name", "port"), [("api", 8000), ("front", 8501)])
+@pytest.mark.parametrize(("name", "port"), [("api", 8000), ("front", 8080)])
 def test_image_has_healthcheck(name: str, port: int) -> None:
     """Un HEALTHCHECK interroge la route de santé du service."""
     checks = [
@@ -98,7 +110,8 @@ def test_compose_runs_blue_green_behind_nginx() -> None:
     }
     assert services["api-blue"]["image"] != services["api-green"]["image"]
     assert services["nginx"]["depends_on"]["api-blue"]["condition"] == "service_healthy"
-    assert services["front"]["environment"]["API_URL"] == "http://nginx:80"
+    assert "environment" not in services["front"]
+    assert services["front"]["ports"] == ["${FRONT_PORT:-8080}:8080"]
 
     template = (ROOT / "deploy" / "nginx.conf.template").read_text(encoding="utf-8")
     assert "api-${ACTIVE}" in template and "resolver 127.0.0.11" in template
@@ -119,3 +132,18 @@ def test_compose_runs_blue_green_behind_nginx() -> None:
     assert rules["DriftShareHigh"] == "steelwatt_drift_share >= 0.30"
     switch = (ROOT / "deploy" / "switch.sh").read_text(encoding="utf-8")
     assert "nginx -s reload" in switch and "--wait" in switch
+
+
+def _get(url: str) -> str:
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            return response.read().decode("utf-8")
+    except (urllib.error.URLError, OSError):
+        pytest.skip(f"pile docker compose arrêtée ({url})")
+
+
+def test_front_serves_app_and_proxies_api() -> None:
+    """Pile lancée : le front renvoie la page et relaie /api/health vers l'API."""
+    assert "SteelWatt" in _get("http://localhost:8080/")
+    health = json.loads(_get("http://localhost:8080/api/health"))
+    assert health["status"] == "ok"

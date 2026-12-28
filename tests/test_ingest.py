@@ -1,7 +1,5 @@
 """Tests de l'ingestion : le téléchargement réseau est systématiquement simulé."""
 
-from __future__ import annotations
-
 from pathlib import Path
 
 import pandas as pd

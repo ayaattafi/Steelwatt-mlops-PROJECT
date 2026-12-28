@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SteelWatt · Énergie</title>
+  <link rel="icon" href="assets/icon.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <img class="logo" src="assets/logo.svg" alt="SteelWatt">
+    <nav id="nav">
+      <a href="#accueil">Accueil</a>
+      <a href="#prevision">Prévision</a>
+      <a href="#journee">Journée</a>
+      <a href="#analyse">Analyse</a>
+      <a href="#cout">Coût et CO2</a>
+      <a href="#modele">Modèle</a>
+    </nav>
+    <section class="data-source">
+      <label for="source">Données</label>
+      <select id="source">
+        <option value="exemple_tableau_de_bord.csv">Exemple : 4 semaines</option>
+        <option value="exemple_mesures.csv">Exemple : 2 jours</option>
+        <option value="file">Fichier CSV importé</option>
+      </select>
+      <input type="file" id="file" accept=".csv" hidden>
+      <p id="period" class="note"></p>
+      <p id="data-error" class="error"></p>
+    </section>
+    <button id="refresh">Actualiser</button>
+    <div id="service-pill"></div>
+  </aside>
+  <main id="main"><p class="note">Chargement…</p></main>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

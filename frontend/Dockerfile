@@ -1,33 +1,17 @@
-# syntax=docker/dockerfile:1
-# Image du front Streamlit : docker build -t steelwatt-front frontend
+# Image du front : fichiers statiques servis par Nginx, /api/ relayé vers l'API.
+# docker build -t steelwatt-front frontend
+FROM nginxinc/nginx-unprivileged:1.27-alpine
 
-FROM python:3.11-slim AS builder
-ENV PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PIP_DEFAULT_TIMEOUT=120 \
-    PIP_RETRIES=10
-RUN python -m venv /opt/venv
-ENV PATH="/opt/venv/bin:$PATH"
-COPY requirements.txt /tmp/requirements.txt
-RUN pip install -r /tmp/requirements.txt
+# Seule la variable API_UPSTREAM est remplacée dans le gabarit (pas $uri, $host...).
+ENV API_UPSTREAM=http://nginx:80 \
+    NGINX_ENVSUBST_FILTER=API_UPSTREAM
 
-FROM python:3.11-slim AS runtime
-RUN groupadd --system --gid 10001 steelwatt \
- && useradd --system --uid 10001 --gid steelwatt --create-home steelwatt
-ENV PATH="/opt/venv/bin:$PATH" \
-    PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    API_URL=http://nginx:80 \
-    STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
-COPY --from=builder /opt/venv /opt/venv
-WORKDIR /app
-COPY *.py *.csv ./
-COPY .streamlit ./.streamlit
-COPY views ./views
-COPY assets ./assets
+COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY index.html style.css *.csv /usr/share/nginx/html/
+COPY js /usr/share/nginx/html/js
+COPY assets /usr/share/nginx/html/assets
 
-USER steelwatt
-EXPOSE 8501
-HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=4)"]
-CMD ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true"]
+USER 101
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]

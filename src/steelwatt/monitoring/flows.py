@@ -8,15 +8,12 @@ Usage ::
     python -m steelwatt.monitoring.flows serve [--deploy]
 """
 
-from __future__ import annotations
-
 import argparse
 import json
 import logging
 import os
 import subprocess
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pandas as pd
@@ -31,11 +28,11 @@ from steelwatt.params import load_params
 
 logger = logging.getLogger(__name__)
 
-DATA_DIR: Path = Path("data/processed")
-MODEL_PATH: Path = Path("models/model.joblib")
-REPORT_PATH: Path = Path("reports/train_metrics.json")
-SWITCH_SCRIPT: Path = Path("deploy/switch.sh")
-PUSH_JOB: str = "steelwatt-monitoring"
+DATA_DIR = Path("data/processed")
+MODEL_PATH = Path("models/model.joblib")
+REPORT_PATH = Path("reports/train_metrics.json")
+SWITCH_SCRIPT = Path("deploy/switch.sh")
+PUSH_JOB = "steelwatt-monitoring"
 
 
 def api_url() -> str:
@@ -50,51 +47,57 @@ def api_client() -> httpx.Client:
     return httpx.Client(base_url=api_url(), timeout=60)
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
 @task(retries=2, retry_delay_seconds=15)
-def produce_day(cfg: dict[str, Any], intensity: str) -> str:
+def produce_day(cfg: dict, intensity: str) -> str:
+    """Envoie un jour de mesures à l'API et archive le lot."""
     with api_client() as client:
-        return str(
-            run_production_day(DATA_DIR, Path(cfg["production_dir"]), client, intensity)
+        path = run_production_day(
+            DATA_DIR, Path(cfg["production_dir"]), client, intensity
         )
+    return str(path)
 
 
 @task
-def analyse(cfg: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+def analyse(cfg: dict, params: dict) -> dict:
+    """Compare la fenêtre récente à la période d'entraînement."""
     reference = pd.read_parquet(DATA_DIR / "train.parquet")
     current = load_batches(Path(cfg["production_dir"]), cfg["window_days"])
     report = drift_report(
         reference, current, params["features"], cfg["psi_threshold"], cfg["p_value"]
     )
     report_dir = Path(cfg["report_dir"])
-    save_evidently_report(
-        reference, current, list(report["features"]), report_dir / "evidently.html"
-    )
-    _write_json(report_dir / "drift.json", report)
+    columns = list(report["features"])
+    save_evidently_report(reference, current, columns, report_dir / "evidently.html")
+    write_json(report_dir / "drift.json", report)
     return report
 
 
 @task
-def publish(report: dict[str, Any], retraining: bool) -> None:
+def publish(report: dict, retraining: bool) -> None:
+    """Pousse les métriques de dérive vers la Pushgateway Prometheus."""
     registry = CollectorRegistry()
-    Gauge(
+    drift_share = Gauge(
         "steelwatt_drift_share", "Part des features en dérive.", registry=registry
-    ).set(report["drift_share"])
-    Gauge(
+    )
+    rolling_mae = Gauge(
         "steelwatt_rolling_mae_kwh", "MAE sur la fenêtre récente.", registry=registry
-    ).set(report.get("mae", float("nan")))
-    Gauge(
+    )
+    triggered = Gauge(
         "steelwatt_retraining_triggered",
         "1 si un réentraînement est lancé.",
         registry=registry,
-    ).set(int(retraining))
+    )
     feature_psi = Gauge(
         "steelwatt_feature_psi", "PSI par feature.", ["feature"], registry=registry
     )
+    drift_share.set(report["drift_share"])
+    rolling_mae.set(report.get("mae", float("nan")))
+    triggered.set(int(retraining))
     for name, result in report["features"].items():
         if "psi" in result:
             feature_psi.labels(name).set(result["psi"])
@@ -105,43 +108,46 @@ def publish(report: dict[str, Any], retraining: bool) -> None:
 
 
 @task
-def train_challengers(cfg: dict[str, Any], params: dict[str, Any]) -> dict[str, Any]:
+def train_challengers(cfg: dict, params: dict) -> dict:
+    """Entraîne les challengers et promeut le meilleur s'il bat le champion."""
+    train = pd.read_parquet(DATA_DIR / "train.parquet")
+    val = pd.read_parquet(DATA_DIR / "val.parquet")
+    recent = load_batches(Path(cfg["production_dir"]), cfg["window_days"])
     return retrain(
-        pd.read_parquet(DATA_DIR / "train.parquet"),
-        pd.read_parquet(DATA_DIR / "val.parquet"),
-        load_batches(Path(cfg["production_dir"]), cfg["window_days"]),
-        params,
-        MODEL_PATH,
-        REPORT_PATH,
-        cfg["validation_days"],
+        train, val, recent, params, MODEL_PATH, REPORT_PATH, cfg["validation_days"]
     )
 
 
 @task
 def switch_traffic() -> None:
+    """Déploie le nouveau champion sur la couleur inactive puis bascule Nginx."""
     subprocess.run(["sh", str(SWITCH_SCRIPT)], check=True)
 
 
 @flow(name="steelwatt-production")
-def production_flow(intensity: str | None = None, days: int = 1) -> list[str]:
+def production_flow(intensity: str | None = None, days: int = 1) -> list:
     cfg = load_params()["monitoring"]
-    chosen = intensity or cfg["drift_intensity"]
-    return [produce_day(cfg, chosen) for _ in range(days)]
+    if intensity is None:
+        intensity = cfg["drift_intensity"]
+    paths = []
+    for _ in range(days):
+        paths.append(produce_day(cfg, intensity))
+    return paths
 
 
 @flow(name="steelwatt-retraining")
-def retraining_flow(deploy: bool = False) -> dict[str, Any]:
+def retraining_flow(deploy: bool = False) -> dict:
     params = load_params()
     cfg = params["monitoring"]
     outcome = train_challengers(cfg, params)
-    _write_json(Path(cfg["report_dir"]) / "retrain.json", outcome)
+    write_json(Path(cfg["report_dir"]) / "retrain.json", outcome)
     if outcome["promoted"] and deploy:
         switch_traffic()
     return outcome
 
 
 @flow(name="steelwatt-monitoring")
-def monitoring_flow(deploy: bool = False) -> dict[str, Any]:
+def monitoring_flow(deploy: bool = False) -> dict:
     params = load_params()
     cfg = params["monitoring"]
     report = analyse(cfg, params)
@@ -152,7 +158,7 @@ def monitoring_flow(deploy: bool = False) -> dict[str, Any]:
     return report
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     production = sub.add_parser("production")
@@ -163,7 +169,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def main(argv: list[str] | None = None) -> None:
+def main(argv=None) -> None:
     logging.basicConfig(level=logging.INFO)
     args = parse_args(argv)
     if args.command == "production":
