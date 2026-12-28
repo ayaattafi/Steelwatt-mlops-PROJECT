@@ -19,6 +19,10 @@ train:
   random_state: 42
   experiment_name: steelwatt-forecast
   registered_model_name: steelwatt-forecaster
+  # Champion = plus petite RMSE sur la validation (sept. – oct.) ; le test
+  # (nov. – déc.) est seulement rapporté, jamais utilisé pour choisir.
+  selection_metric: rmse
+  mape_min_kwh: 5.0       # MAPE calculée seulement là où la conso dépasse 5 kWh
   models:
     ridge:
       alpha: 1.0
@@ -32,3 +36,19 @@ train:
       max_depth: 6
       subsample: 0.8
       colsample_bytree: 0.8
+    arima_fourier:
+      order: [2, 0, 1]      # ARIMA(p, d, q) sur l'écart aux saisonnalités
+      daily_order: 4        # harmoniques de Fourier du cycle de 24 h
+      weekly_order: 3       # harmoniques de Fourier du cycle de 7 jours
+      context: 672          # 1 semaine de passé relue avant de prévoir
+      maxiter: 50
+    lstm:
+      window: 96            # fenêtre glissante de 24 h (96 pas de 15 min)
+      hidden_size: 64
+      num_layers: 1
+      dropout: 0.0
+      learning_rate: 0.001
+      batch_size: 256
+      max_epochs: 50
+      patience: 5           # arrêt anticipé après 5 époques sans progrès
+      validation_fraction: 0.1  # 10 % les plus récents du train pour l'arrêt

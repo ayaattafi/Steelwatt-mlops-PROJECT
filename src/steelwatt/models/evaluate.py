@@ -5,6 +5,10 @@ le choisir, et sur la période de production (novembre – décembre), jamais vu
 Chaque score est comparé à la persistance naïve sur les mêmes lignes. Un
 graphique réel vs prévu sur la première semaine de validation est produit.
 
+Si le champion est un modèle de séries temporelles, il reçoit en plus la fin
+de la période précédente comme contexte (le train avant la validation, la
+validation avant la production) : uniquement du passé.
+
 Usage ::
 
     python -m steelwatt.models.evaluate [--model ...] [--metrics ...] [--plot ...]
@@ -19,11 +23,12 @@ from pathlib import Path
 from typing import Any
 
 import joblib
+import numpy as np
 import pandas as pd
 from matplotlib.figure import Figure
-from sklearn.pipeline import Pipeline
 
 from steelwatt.features.build import CURRENT_USAGE, TARGET, TARGET_TIMESTAMP
+from steelwatt.models.context import predict_split
 from steelwatt.models.metrics import gain_vs_baseline, regression_metrics
 
 logger = logging.getLogger(__name__)
@@ -35,18 +40,21 @@ DEFAULT_PLOT: Path = Path("reports/figures/pred_vs_actual.png")
 PLOT_DAYS: int = 7
 
 
-def evaluate_split(model: Pipeline, data: pd.DataFrame) -> dict[str, float]:
+def evaluate_split(
+    model: Any, data: pd.DataFrame, history: pd.DataFrame | None = None
+) -> dict[str, float]:
     """Mesure le modèle et la persistance sur un jeu de données.
 
     Args:
-        model: Pipeline entraîné.
+        model: Modèle entraîné.
         data: Features et cible.
+        history: Période qui précède ``data`` (contexte des séries temporelles).
 
     Returns:
-        MAE, RMSE, R² du modèle, MAE de la persistance et gain relatif.
+        MAE, RMSE, R², MAPE du modèle, MAE de la persistance et gain relatif.
     """
     y_true = data[TARGET]
-    metrics = regression_metrics(y_true, model.predict(data))
+    metrics = regression_metrics(y_true, predict_split(model, data, history))
     baseline = regression_metrics(y_true, data[CURRENT_USAGE])
     metrics["persistence_mae"] = baseline["mae"]
     metrics["gain_vs_persistence"] = gain_vs_baseline(metrics["mae"], baseline["mae"])
@@ -55,18 +63,25 @@ def evaluate_split(model: Pipeline, data: pd.DataFrame) -> dict[str, float]:
 
 
 def plot_predictions(
-    model: Pipeline, data: pd.DataFrame, plot_path: Path, days: int = PLOT_DAYS
+    model: Any,
+    data: pd.DataFrame,
+    plot_path: Path,
+    history: pd.DataFrame | None = None,
+    days: int = PLOT_DAYS,
 ) -> None:
     """Trace la consommation réelle, la prévision et la persistance.
 
     Args:
-        model: Pipeline entraîné.
+        model: Modèle entraîné.
         data: Jeu de données ordonné dans le temps.
         plot_path: Fichier PNG de sortie.
+        history: Période qui précède ``data`` (contexte des séries temporelles).
         days: Nombre de jours affichés depuis le début du jeu.
     """
     stamp = data[TARGET_TIMESTAMP]
-    window = data[stamp < stamp.min() + pd.Timedelta(days=days)]
+    keep = (stamp < stamp.min() + pd.Timedelta(days=days)).to_numpy()
+    window = data[keep]
+    pred = np.asarray(predict_split(model, data, history))[keep]
     fig = Figure(figsize=(11, 3.8))
     ax = fig.subplots()
     ax.plot(
@@ -74,7 +89,7 @@ def plot_predictions(
     )
     ax.plot(
         window[TARGET_TIMESTAMP],
-        model.predict(window),
+        pred,
         color="#2a78d6",
         lw=1.6,
         label="Champion",
@@ -107,7 +122,7 @@ def evaluate_files(
     """Évalue le champion sur validation et production et écrit les sorties.
 
     Args:
-        data_dir: Dossier contenant ``val.parquet`` et ``prod.parquet``.
+        data_dir: Dossier contenant ``train``, ``val`` et ``prod.parquet``.
         model_path: Champion sauvegardé (joblib).
         metrics_path: Fichier JSON des métriques.
         plot_path: Graphique réel vs prévu.
@@ -116,15 +131,19 @@ def evaluate_files(
         Les métriques par période.
     """
     model = joblib.load(model_path)
+    train = pd.read_parquet(Path(data_dir) / "train.parquet")
     val = pd.read_parquet(Path(data_dir) / "val.parquet")
     prod = pd.read_parquet(Path(data_dir) / "prod.parquet")
-    report = {"val": evaluate_split(model, val), "prod": evaluate_split(model, prod)}
+    report = {
+        "val": evaluate_split(model, val, history=train),
+        "prod": evaluate_split(model, prod, history=val),
+    }
     metrics_path = Path(metrics_path)
     metrics_path.parent.mkdir(parents=True, exist_ok=True)
     metrics_path.write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n"
     )
-    plot_predictions(model, val, plot_path)
+    plot_predictions(model, val, plot_path, history=train)
     for name, metrics in report.items():
         logger.info(
             "%-4s MAE=%.3f RMSE=%.3f R2=%.3f (persistance MAE=%.3f, gain=%.1f %%)",
