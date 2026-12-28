@@ -412,3 +412,36 @@ def load_shares(shares: pd.DataFrame) -> go.Figure:
     fig = themed(fig, "", height=280)
     fig.update_yaxes(title_text="", rangemode="normal")
     return fig
+
+
+def daily_cost(days: pd.DataFrame, currency: str) -> go.Figure:
+    """Coût estimé par jour, empilé heures pleines / heures creuses.
+
+    Args:
+        days: Colonnes ``label``, ``peak_cost``, ``offpeak_cost``, ``complete``.
+        currency: Symbole de la monnaie saisie.
+
+    Returns:
+        La figure.
+    """
+    notes = [
+        label + ("" if full else " (journée incomplète)")
+        for label, full in zip(days["label"], days["complete"])
+    ]
+    short = [f"{d:%d/%m}" for d in days["day"]]
+    fig = go.Figure()
+    for column, name, color in (
+        ("offpeak_cost", "Heures creuses", "rgba(143,163,184,0.75)"),
+        ("peak_cost", "Heures pleines", style.ACTUAL),
+    ):
+        fig.add_bar(
+            x=short,
+            y=days[column],
+            name=name,
+            marker={"color": color},
+            customdata=notes,
+            hovertemplate="%{customdata} : %{y:,.0f} " + currency,
+        )
+    fig.update_layout(barmode="stack", bargap=0.25)
+    fig.update_xaxes(type="category", showspikes=False, tickangle=0, nticks=10)
+    return themed(fig, f"coût estimé ({currency} / jour)", height=360)

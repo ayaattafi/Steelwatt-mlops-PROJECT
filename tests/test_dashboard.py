@@ -16,14 +16,19 @@ from streamlit.testing.v1 import AppTest
 import services
 from analyses import (
     ALERT,
+    Tariff,
     ATTENTION,
     MIN_BASE_FOR_PERCENT,
     NORMAL,
     alert_level,
     complete_days,
+    costliest_hours,
+    costs,
+    daily_costs,
     daily_energy,
     day_comparison,
     default_threshold,
+    emissions_tonnes,
     energy_vs_previous,
     errors_by_hour,
     exceedances,
@@ -611,3 +616,61 @@ def test_analysis_page_needs_no_forecast(monkeypatch: pytest.MonkeyPatch) -> Non
     assert "−76 %" in cards["Jour de week-end moyen"]
     assert not app.main.warning
     assert len(app.main.get("plotly_chart")) == 3
+
+
+# --- Page Coût et CO2 ----------------------------------------------------------
+
+
+def test_costs_follow_tariff_hours() -> None:
+    """Prix des heures pleines entre début (inclus) et fin (exclue)."""
+    data = _measures([1.0] * 96)  # une journée à 1 kWh par quart d'heure
+    tariff = Tariff(peak_price=2.0, offpeak_price=1.0, peak_start=8, peak_end=20)
+    detail = costs(data, tariff)
+    # 00:15 couvre 00:00-00:15 (creuse) ; 08:15 couvre 08:00-08:15 (pleine).
+    assert detail["cost"].iloc[0] == 1.0
+    assert detail.loc[
+        detail["timestamp"] == pd.Timestamp("2018-01-01 08:15"), "peak"
+    ].all()
+    assert (
+        detail.loc[
+            detail["timestamp"] == pd.Timestamp("2018-01-01 08:00"), "cost"
+        ].item()
+        == 1.0
+    )
+    days = daily_costs(data, tariff)
+    assert days["peak_cost"].item() == pytest.approx(12 * 4 * 2.0)
+    assert days["offpeak_cost"].item() == pytest.approx(12 * 4 * 1.0)
+    assert days["complete"].item()
+
+
+def test_costliest_hours_and_emissions() -> None:
+    """Heures les plus chères en moyenne ; CO2 = énergie x facteur."""
+    values = [10.0 if 9 <= ((i + 1) * 15 - 15) // 60 < 10 else 1.0 for i in range(96)]
+    tariff = Tariff(1.0, 1.0, 0, 0)
+    top = costliest_hours(_measures(values), tariff, count=2)
+    assert top["hour"].tolist()[0] == 9
+    assert top["kwh"].iloc[0] == pytest.approx(40.0)
+    assert not top["peak"].any()  # plage vide : tout en heures creuses
+    assert emissions_tonnes(2000.0, 0.5) == pytest.approx(1.0)
+
+
+def test_cost_page_uses_user_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Coût et CO2 : calculs suivant les saisies, mention « estimation »."""
+    app = _app(monkeypatch)
+    app.run()
+    app.switch_page("views/cout.py").run()
+    assert not app.exception
+    cards = _cards(app)
+    assert "estimation" in cards["Coût estimé sur la période"]
+    before = _value(cards["Coût estimé sur la période"])
+    # Doubler les deux prix double le coût ; le CO2 ne change pas.
+    co2 = _value(cards["CO2 estimé"])
+    app.number_input(key="cost_peak_price").set_value(0.40).run()
+    app.number_input(key="cost_offpeak_price").set_value(0.24).run()
+    cards = _cards(app)
+    after = float(_value(cards["Coût estimé sur la période"]).replace("\u202f", ""))
+    assert after == pytest.approx(2 * float(before.replace("\u202f", "")), abs=1)
+    assert _value(cards["CO2 estimé"]) == co2
+    app.selectbox(key="cost_currency").set_value("DT").run()
+    assert "DT" in _cards(app)["Coût estimé sur la période"]
+    assert not app.main.warning

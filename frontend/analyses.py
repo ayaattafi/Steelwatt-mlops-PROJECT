@@ -427,3 +427,101 @@ def load_type_shares(measurements: pd.DataFrame) -> pd.DataFrame | None:
             "time_share": (100 * grouped["size"] / grouped["size"].sum()).to_numpy(),
         }
     )
+
+
+# --- Coût et CO2 (estimations à partir des hypothèses de l'utilisateur) --------
+
+
+@dataclass(frozen=True)
+class Tariff:
+    """Tarif à deux plages : heures pleines ``[peak_start, peak_end)``, sinon creuses.
+
+    Les prix sont saisis par l'utilisateur (par kWh).
+    """
+
+    peak_price: float
+    offpeak_price: float
+    peak_start: int
+    peak_end: int
+
+    def is_peak(self, hours: pd.Series) -> pd.Series:
+        """Vrai pour les heures (début d'intervalle) en heures pleines."""
+        return (hours >= self.peak_start) & (hours < self.peak_end)
+
+
+def costs(measurements: pd.DataFrame, tariff: Tariff) -> pd.DataFrame:
+    """Coût estimé de chaque quart d'heure.
+
+    Returns:
+        Colonnes ``timestamp``, ``day``, ``hour``, ``kwh``, ``peak`` (bool) et
+        ``cost`` (énergie x prix de la plage horaire).
+    """
+    start = interval_start(measurements[TIMESTAMP])
+    hours = start.dt.hour
+    peak = tariff.is_peak(hours)
+    kwh = measurements[USAGE].astype(float)
+    price = peak.map({True: tariff.peak_price, False: tariff.offpeak_price})
+    return pd.DataFrame(
+        {
+            TIMESTAMP: measurements[TIMESTAMP],
+            "day": start.dt.normalize(),
+            "hour": hours,
+            "kwh": kwh,
+            "peak": peak,
+            "cost": kwh * price.astype(float),
+        }
+    )
+
+
+def daily_costs(measurements: pd.DataFrame, tariff: Tariff) -> pd.DataFrame:
+    """Coût estimé par jour, séparé en heures pleines et creuses.
+
+    Returns:
+        Colonnes ``day``, ``label``, ``peak_cost``, ``offpeak_cost``,
+        ``total`` et ``complete`` (96 quarts d'heure présents).
+    """
+    detail = costs(measurements, tariff)
+    detail["peak_cost"] = detail["cost"].where(detail["peak"], 0.0)
+    grouped = detail.groupby("day").agg(
+        peak_cost=("peak_cost", "sum"),
+        total=("cost", "sum"),
+        size=("cost", "size"),
+    )
+    result = pd.DataFrame(
+        {
+            "day": grouped.index,
+            "peak_cost": grouped["peak_cost"].to_numpy(),
+            "offpeak_cost": (grouped["total"] - grouped["peak_cost"]).to_numpy(),
+            "total": grouped["total"].to_numpy(),
+            "complete": (grouped["size"] == STEPS_PER_DAY).to_numpy(),
+        }
+    )
+    result["label"] = [f"{DAY_NAMES[d.day_of_week]} {d:%d/%m}" for d in result["day"]]
+    return result
+
+
+def costliest_hours(
+    measurements: pd.DataFrame, tariff: Tariff, count: int = 5
+) -> pd.DataFrame:
+    """Heures de la journée les plus coûteuses en moyenne (jours complets).
+
+    Returns:
+        Colonnes ``hour``, ``kwh`` (énergie moyenne de l'heure), ``cost``
+        (coût moyen de l'heure) et ``peak``, du plus cher au moins cher.
+    """
+    detail = costs(measurements, tariff)
+    sizes = detail.groupby("day")["kwh"].transform("size")
+    detail = detail[sizes == STEPS_PER_DAY]
+    per_day = detail.groupby(["day", "hour"]).agg(
+        kwh=("kwh", "sum"), cost=("cost", "sum"), peak=("peak", "first")
+    )
+    means = per_day.groupby("hour").agg(
+        kwh=("kwh", "mean"), cost=("cost", "mean"), peak=("peak", "first")
+    )
+    top = means.sort_values("cost", ascending=False, kind="stable").head(count)
+    return top.reset_index()
+
+
+def emissions_tonnes(kwh: float, factor_kg_per_kwh: float) -> float:
+    """Émissions estimées (t CO2e) = énergie x facteur d'émission."""
+    return kwh * factor_kg_per_kwh / 1000
