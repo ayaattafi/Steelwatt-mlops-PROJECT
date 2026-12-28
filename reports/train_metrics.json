@@ -1,7 +1,7 @@
 {
   "champion": "xgboost",
   "selection_metric": "val_rmse",
-  "registry_version": "4",
+  "registry_version": "5",
   "models": {
     "persistence": {
       "type": "tabular",
@@ -41,12 +41,12 @@
     },
     "random_forest": {
       "type": "tabular",
-      "fit_seconds": 1.8,
+      "fit_seconds": 1.9,
       "val": {
         "mae": 6.744260726066617,
         "rmse": 13.792985638609974,
         "r2": 0.8047338829396352,
-        "mape": 37.56550656072822,
+        "mape": 37.565506560728224,
         "gain_vs_persistence": 0.4606426855035246
       },
       "prod": {
@@ -77,7 +77,7 @@
     },
     "arima_fourier": {
       "type": "series",
-      "fit_seconds": 23.3,
+      "fit_seconds": 23.1,
       "val": {
         "mae": 13.979713663696879,
         "rmse": 20.27455349724362,
@@ -95,7 +95,7 @@
     },
     "lstm": {
       "type": "series",
-      "fit_seconds": 210.5,
+      "fit_seconds": 210.0,
       "val": {
         "mae": 6.9612961699402405,
         "rmse": 13.571235725099958,
