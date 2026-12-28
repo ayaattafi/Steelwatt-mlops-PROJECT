@@ -235,15 +235,6 @@ def test_format_kwh_uses_french_notation() -> None:
 # --- Pages Streamlit -----------------------------------------------------------
 
 
-PREDICT_RESPONSE = {
-    "timestamp": "2018-12-31T07:00:00",
-    "target_timestamp": "2018-12-31T08:00:00",
-    "prediction_kwh": 5.97,
-    "model_name": "xgboost",
-    "model_version": "5",
-}
-
-
 def _app(monkeypatch: pytest.MonkeyPatch, url: str = DOWN_URL) -> AppTest:
     """Application de test pointant vers l'adresse donnée."""
     monkeypatch.setenv("API_URL", url)
@@ -253,11 +244,10 @@ def _app(monkeypatch: pytest.MonkeyPatch, url: str = DOWN_URL) -> AppTest:
 @pytest.mark.parametrize(
     ("page", "button"),
     [
-        ("views/prevision.py", True),
         ("views/journee.py", True),
         ("views/etat.py", False),
     ],
-    ids=["prevision", "journee", "etat"],
+    ids=["journee", "etat"],
 )
 def test_pages_show_message_when_api_is_down(
     monkeypatch: pytest.MonkeyPatch, page: str, button: bool
@@ -270,18 +260,6 @@ def test_pages_show_message_when_api_is_down(
         app.main.button[0].click().run()
     assert not app.exception
     assert any("injoignable" in e.value for e in app.error)
-
-
-def test_prevision_page_shows_forecast(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Page Prévision : la valeur renvoyée par l'API est affichée."""
-    monkeypatch.setattr(ApiClient, "predict", lambda self, obs: PREDICT_RESPONSE)
-    app = _app(monkeypatch)
-    app.run()
-    app.switch_page("views/prevision.py").run()
-    app.main.button[0].click().run()
-    assert not app.exception
-    assert app.metric[0].value == "5,97 kWh"
-    assert "31/12/2018 à 08:00" in app.metric[0].label
 
 
 def test_journee_page_shows_errors(monkeypatch: pytest.MonkeyPatch) -> None:

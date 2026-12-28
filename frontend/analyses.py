@@ -185,3 +185,62 @@ def daily_energy(measurements: pd.DataFrame, days: int = 7) -> pd.DataFrame:
         f"{DAY_NAMES[d.day_of_week]}<br>{d:%d/%m}" for d in result["day"]
     ]
     return result
+
+
+# --- Seuil d'alerte ------------------------------------------------------------
+
+NORMAL: str = "Normal"
+ATTENTION: str = "Attention"
+ALERT: str = "Alerte"
+# « Attention » à partir de 80 % du seuil : laisse le temps de réagir.
+ATTENTION_RATIO: float = 0.8
+DEFAULT_THRESHOLD_QUANTILE: float = 0.9
+
+
+def alert_level(value: float, threshold: float) -> str:
+    """Niveau d'une consommation par rapport au seuil d'alerte."""
+    if value >= threshold:
+        return ALERT
+    if value >= ATTENTION_RATIO * threshold:
+        return ATTENTION
+    return NORMAL
+
+
+def default_threshold(measurements: pd.DataFrame) -> float:
+    """Seuil proposé : 90e centile du réel, arrondi aux 5 kWh supérieurs.
+
+    Seuls 10 % des quarts d'heure observés le dépassent.
+    """
+    value = float(measurements[USAGE].quantile(DEFAULT_THRESHOLD_QUANTILE))
+    return max(5.0, 5.0 * -(-value // 5))
+
+
+@dataclass(frozen=True)
+class Exceedances:
+    """Dépassements du seuil sur une période, comparés aux prévisions."""
+
+    actual: int  # quarts d'heure réels au-dessus du seuil
+    anticipated: int  # ... dont la prévision faite avant les annonçait
+    false_alarms: int  # prévisions au-dessus du seuil, réel en dessous
+    compared: int  # quarts d'heure ayant à la fois réel et prévision
+
+
+def exceedances(
+    measurements: pd.DataFrame,
+    forecasts: pd.DataFrame,
+    threshold: float,
+    hours: int = 24 * 7,
+) -> Exceedances:
+    """Compte les dépassements réels et ceux annoncés par les prévisions."""
+    window = last_hours(measurements, hours)
+    joined = window.merge(
+        forecasts, left_on=TIMESTAMP, right_on="target_timestamp", how="inner"
+    )
+    real_over = joined[USAGE] >= threshold
+    forecast_over = joined["prediction_kwh"] >= threshold
+    return Exceedances(
+        actual=int((window[USAGE] >= threshold).sum()),
+        anticipated=int((real_over & forecast_over).sum()),
+        false_alarms=int((~real_over & forecast_over).sum()),
+        compared=len(joined),
+    )

@@ -136,3 +136,48 @@ def friendly_error(error: str | None, status: int | None) -> str:
         detail = error.split(":", 1)[-1].strip()
         return f"Ces mesures ne peuvent pas être prévues : {detail}"
     return "Le service de prévision a renvoyé une erreur inattendue."
+
+
+LEVEL_COLORS: dict[str, str] = {
+    "Normal": style.OK,
+    "Attention": style.WARNING,
+    "Alerte": style.ALERT,
+}
+
+
+def level_color(level: str) -> str:
+    """Couleur d'un niveau d'alerte (rouge réservé à « Alerte »)."""
+    return LEVEL_COLORS.get(level, style.MUTED)
+
+
+def level_pill(level: str) -> str:
+    """Pastille colorée d'un niveau d'alerte (HTML)."""
+    color = level_color(level)
+    return (
+        f'<span class="sw-pill" style="background:{color}22;color:{color}">'
+        f'<span class="sw-dot" style="background:{color}"></span>'
+        f"{html.escape(level)}</span>"
+    )
+
+
+@dataclass(frozen=True)
+class Row:
+    """Ligne d'un tableau simple : libellé, valeur, pastille de niveau."""
+
+    label: str
+    value: str
+    level: str
+
+
+def rows(items: list[Row]) -> None:
+    """Petit tableau en lignes (heure, valeur, niveau)."""
+    st.markdown(
+        "".join(
+            '<div class="sw-row">'
+            f'<span class="sw-row-label">{html.escape(r.label)}</span>'
+            f'<span class="sw-row-value">{html.escape(r.value)}</span>'
+            f"{level_pill(r.level)}</div>"
+            for r in items
+        ),
+        unsafe_allow_html=True,
+    )

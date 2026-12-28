@@ -58,6 +58,12 @@ h3 {{ font-size: 1.05rem !important; margin: 0 0 .4rem 0 !important; }}
 .sw-fact-title {{ color: {MUTED}; font-size: .78rem; text-transform: uppercase;
   letter-spacing: .05em; }}
 .sw-fact-text {{ color: {TEXT}; font-size: .95rem; }}
+.sw-row {{ display: grid; grid-template-columns: 1fr auto auto; gap: 1rem;
+  align-items: center; padding: .6rem 0; border-bottom: 1px solid {CARD_BORDER}; }}
+.sw-row:last-child {{ border-bottom: none; }}
+.sw-row-label {{ color: {MUTED}; font-size: .92rem; }}
+.sw-row-value {{ color: {TEXT}; font-weight: 650; font-size: 1rem;
+  white-space: nowrap; }}
 .sw-note {{ color: {MUTED}; font-size: .8rem; }}
 </style>
 """

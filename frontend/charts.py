@@ -60,7 +60,11 @@ def themed(fig: go.Figure, y_title: str, height: int = 380) -> go.Figure:
 
 
 def day_with_forecast(
-    actual: pd.DataFrame, forecast: pd.DataFrame, horizon: str | None
+    actual: pd.DataFrame,
+    forecast: pd.DataFrame,
+    horizon: str | None,
+    threshold: float | None = None,
+    attention: float | None = None,
 ) -> go.Figure:
     """Réel des dernières heures et prévisions de l'API sur la même fenêtre.
 
@@ -69,6 +73,8 @@ def day_with_forecast(
         forecast: Prévisions (``target_timestamp``, ``prediction_kwh``) dont
             l'instant prévu tombe dans la fenêtre ou juste après.
         horizon: Horizon du modèle (« 1 h »), pour la légende.
+        threshold: Seuil d'alerte à tracer (rouge), facultatif.
+        attention: Niveau « Attention » à tracer (jaune), facultatif.
 
     Returns:
         La figure.
@@ -111,14 +117,26 @@ def day_with_forecast(
         )
         fig.add_annotation(
             x=last_real,
-            y=1,
+            y=0,
             yref="paper",
-            text="maintenant",
+            text="maintenant ",
             showarrow=False,
             xanchor="right",
             yanchor="bottom",
             font={"color": style.MUTED, "size": 11},
         )
+    for level, color, text in (
+        (attention, style.WARNING, "attention"),
+        (threshold, style.ALERT, "seuil d'alerte"),
+    ):
+        if level is not None:
+            fig.add_hline(
+                y=level,
+                line={"color": color, "width": 1.2, "dash": "dash"},
+                annotation_text=f"{text} · {level:.0f} kWh",
+                annotation_position="top left",
+                annotation_font={"color": color, "size": 11},
+            )
     fig.update_xaxes(tickformat="%H:%M\n%d/%m", hoverformat="%d/%m %H:%M")
     return themed(fig, UNIT_15MIN)
 
@@ -149,3 +167,58 @@ def daily_energy(days: pd.DataFrame) -> go.Figure:
     fig.update_xaxes(type="category", showspikes=False, tickangle=0)
     fig.update_layout(hovermode="closest", bargap=0.35)
     return themed(fig, "kWh / jour", height=250)
+
+
+def gauge(
+    value: float, threshold: float, attention: float, level_color: str
+) -> go.Figure:
+    """Jauge de la prévision avec zones Normal / Attention / Alerte.
+
+    Args:
+        value: Prévision (kWh / 15 min).
+        threshold: Seuil d'alerte.
+        attention: Début de la zone « Attention ».
+        level_color: Couleur du niveau atteint (aiguille).
+
+    Returns:
+        La figure.
+    """
+    top = max(threshold * 1.4, value * 1.1)
+    fig = go.Figure(
+        go.Indicator(
+            mode="gauge+number",
+            value=value,
+            number={
+                "valueformat": ".2f",
+                "font": {"size": 30, "color": style.TEXT},
+            },
+            gauge={
+                "axis": {
+                    "range": [0, top],
+                    "tickcolor": style.MUTED,
+                    "tickfont": {"color": style.MUTED, "size": 11},
+                },
+                "bar": {"color": level_color, "thickness": 0.3},
+                "bgcolor": "rgba(0,0,0,0)",
+                "borderwidth": 0,
+                "steps": [
+                    {"range": [0, attention], "color": "rgba(63,182,139,0.18)"},
+                    {"range": [attention, threshold], "color": "rgba(242,178,51,0.22)"},
+                    {"range": [threshold, top], "color": "rgba(240,72,74,0.22)"},
+                ],
+                "threshold": {
+                    "line": {"color": style.ALERT, "width": 3},
+                    "thickness": 0.85,
+                    "value": threshold,
+                },
+            },
+        )
+    )
+    fig.update_layout(
+        height=260,
+        margin={"l": 24, "r": 24, "t": 16, "b": 0},
+        paper_bgcolor="rgba(0,0,0,0)",
+        font={"family": "sans-serif", "color": style.TEXT},
+        separators=", ",
+    )
+    return fig

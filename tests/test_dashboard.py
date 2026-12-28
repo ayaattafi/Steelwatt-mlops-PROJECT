@@ -15,9 +15,15 @@ from streamlit.testing.v1 import AppTest
 
 import services
 from analyses import (
+    ALERT,
+    ATTENTION,
     MIN_BASE_FOR_PERCENT,
+    NORMAL,
+    alert_level,
     daily_energy,
+    default_threshold,
     energy_vs_previous,
+    exceedances,
     last_hours,
     latest_reading,
     peak,
@@ -179,6 +185,41 @@ def test_daily_energy_flags_partial_days() -> None:
     assert days["energy_kwh"].tolist() == [96.0, 4.0]
     assert days["complete"].tolist() == [True, False]
     assert days["label"].iloc[0] == "lun.<br>01/01"
+
+
+# --- Seuil d'alerte ------------------------------------------------------------
+
+
+def test_alert_levels_around_threshold() -> None:
+    """Normal sous 80 % du seuil, Attention ensuite, Alerte au seuil."""
+    assert alert_level(79.0, 100.0) == NORMAL
+    assert alert_level(80.0, 100.0) == ATTENTION
+    assert alert_level(99.9, 100.0) == ATTENTION
+    assert alert_level(100.0, 100.0) == ALERT
+
+
+def test_default_threshold_is_rounded_percentile(example: pd.DataFrame) -> None:
+    """Seuil proposé : 90e centile arrondi aux 5 kWh supérieurs."""
+    threshold = default_threshold(example)
+    assert threshold % 5 == 0
+    assert threshold >= example["usage_kwh"].quantile(0.9)
+    assert threshold - 5 < example["usage_kwh"].quantile(0.9)
+    assert default_threshold(_measures([0.0] * 10)) == 5.0
+
+
+def test_exceedances_compare_forecasts_and_actuals() -> None:
+    """Dépassements réels, anticipés et fausses alertes."""
+    data = _measures([10.0, 50.0, 60.0, 5.0])
+    forecasts = pd.DataFrame(
+        {
+            "target_timestamp": data["timestamp"],
+            "prediction_kwh": [45.0, 55.0, 20.0, 1.0],
+        }
+    )
+    counts = exceedances(data, forecasts, threshold=40.0)
+    assert (counts.actual, counts.anticipated) == (2, 1)
+    assert (counts.false_alarms, counts.compared) == (1, 4)
+    assert exceedances(data, services.EMPTY_FORECASTS, 40.0).compared == 0
 
 
 # --- Lots et horizon -----------------------------------------------------------
@@ -354,3 +395,45 @@ def test_home_without_uploaded_file(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not app.exception
     assert "Importez un fichier CSV" in app.main.info[0].value
     assert not _cards(app)
+
+
+# --- Page Prévision ------------------------------------------------------------
+
+
+def test_forecast_page_shows_level_and_threshold(
+    monkeypatch: pytest.MonkeyPatch, example: pd.DataFrame
+) -> None:
+    """Prévision : niveau selon le seuil réglable, 7 jours + heure à venir."""
+    received = _mock_api(monkeypatch, prediction=60.0)
+    app = _app(monkeypatch)
+    app.run()
+    app.switch_page("views/prevision.py").run()
+    assert not app.exception
+    threshold = default_threshold(example)
+    assert app.slider[0].value == threshold
+    cards = _cards(app)
+    assert _value(cards["Prévision à 1 h"]) == "60,00"
+    assert _value(cards["Statut"]) == alert_level(60.0, threshold)
+    # 7 jours + horizon (4) + passé requis (97) - 1 mesures : une requête.
+    assert len(received[-1]) == 7 * 96 + 4 + 97 - 1  # après celle de l'Accueil
+    assert len([m for m in app.main.markdown if 'class="sw-row"' in m.value]) == 1
+
+    app.slider[0].set_value(55.0).run()
+    cards = _cards(app)
+    assert _value(cards["Statut"]) == "Alerte"
+    assert "Dépassement prévu" in cards
+    assert _value(cards["Dépassement prévu"]) == "5,00"
+
+
+def test_forecast_page_when_service_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Service arrêté : « — », message simple, dépassements réels visibles."""
+    app = _app(monkeypatch)
+    app.run()
+    app.switch_page("views/prevision.py").run()
+    assert not app.exception
+    cards = _cards(app)
+    assert _value(cards["Statut"]) == "—"
+    assert "ne répond pas" in app.main.warning[0].value
+    facts = next(m.value for m in app.main.markdown if 'class="sw-fact"' in m.value)
+    assert "quarts d&#x27;heure au-dessus" in facts
+    assert "Donnée insuffisante" in facts
