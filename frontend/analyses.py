@@ -244,3 +244,82 @@ def exceedances(
         false_alarms=int((~real_over & forecast_over).sum()),
         compared=len(joined),
     )
+
+
+# --- Analyse d'une journée -----------------------------------------------------
+
+
+def day_label(day: pd.Timestamp) -> str:
+    """Jour lisible, ex. « mer. 19/12/2018 »."""
+    return f"{DAY_NAMES[day.day_of_week]} {day:%d/%m/%Y}"
+
+
+def complete_days(measurements: pd.DataFrame) -> list[pd.Timestamp]:
+    """Jours dont les 96 quarts d'heure sont présents, du plus ancien au récent."""
+    start = interval_start(measurements[TIMESTAMP]).dt.normalize()
+    counts = start.value_counts()
+    return sorted(counts[counts == STEPS_PER_DAY].index)
+
+
+def day_positions(measurements: pd.DataFrame, day: pd.Timestamp) -> tuple[int, int]:
+    """Positions (première, dernière) des mesures du jour ``day``."""
+    start = interval_start(measurements[TIMESTAMP]).dt.normalize()
+    positions = (start == day).to_numpy().nonzero()[0]
+    return int(positions[0]), int(positions[-1])
+
+
+def day_comparison(
+    measurements: pd.DataFrame, forecasts: pd.DataFrame, day: pd.Timestamp
+) -> pd.DataFrame:
+    """Réel et prévu pour chaque quart d'heure du jour.
+
+    Returns:
+        Colonnes ``timestamp``, ``reel``, ``prevu`` (``NaN`` sans prévision)
+        et ``ecart`` (prévu - réel).
+    """
+    first, last = day_positions(measurements, day)
+    day_rows = measurements.iloc[first : last + 1]
+    predicted = forecasts.set_index("target_timestamp")["prediction_kwh"]
+    result = pd.DataFrame(
+        {
+            TIMESTAMP: day_rows[TIMESTAMP].to_numpy(),
+            "reel": day_rows[USAGE].to_numpy(dtype=float),
+        }
+    )
+    result["prevu"] = result[TIMESTAMP].map(predicted).astype(float)
+    result["ecart"] = result["prevu"] - result["reel"]
+    return result
+
+
+def errors_by_hour(comparison: pd.DataFrame) -> pd.DataFrame:
+    """Écart moyen absolu par heure (début d'intervalle), heures 0 à 23."""
+    known = comparison.dropna(subset=["prevu"])
+    hours = interval_start(known[TIMESTAMP]).dt.hour
+    mae = known["ecart"].abs().groupby(hours).mean()
+    return pd.DataFrame({"hour": mae.index.astype(int), "mae": mae.to_numpy()})
+
+
+def largest_gaps(comparison: pd.DataFrame, count: int = 5) -> pd.DataFrame:
+    """Les ``count`` plus gros écarts absolus, du plus grand au plus petit."""
+    known = comparison.dropna(subset=["prevu"])
+    order = known["ecart"].abs().sort_values(ascending=False, kind="stable").index
+    return known.loc[order[:count]]
+
+
+def to_export(comparison: pd.DataFrame) -> bytes:
+    """CSV de la journée pour un tableur français (« ; » et virgule décimale)."""
+    table = comparison.rename(
+        columns={
+            TIMESTAMP: "horodatage",
+            "reel": "reel_kwh",
+            "prevu": "prevu_kwh",
+            "ecart": "ecart_kwh",
+        }
+    )
+    return table.to_csv(
+        index=False,
+        sep=";",
+        decimal=",",
+        float_format="%.3f",
+        date_format="%Y-%m-%d %H:%M",
+    ).encode("utf-8-sig")

@@ -222,3 +222,65 @@ def gauge(
         separators=", ",
     )
     return fig
+
+
+def actual_vs_forecast(comparison: pd.DataFrame, horizon: str | None) -> go.Figure:
+    """Réel et prévu d'une journée, quart d'heure par quart d'heure.
+
+    Args:
+        comparison: Colonnes ``timestamp``, ``reel``, ``prevu``.
+        horizon: Horizon du modèle (« 1 h »), pour la légende.
+
+    Returns:
+        La figure.
+    """
+    fig = go.Figure()
+    fig.add_scatter(
+        x=comparison["timestamp"],
+        y=comparison["reel"],
+        name="Réel",
+        mode="lines",
+        line={"color": style.ACTUAL, "width": 2},
+        fill="tozeroy",
+        fillcolor="rgba(77,163,255,0.08)",
+        hovertemplate="%{y:.2f} kWh",
+    )
+    fig.add_scatter(
+        x=comparison["timestamp"],
+        y=comparison["prevu"],
+        name=f"Prévu ({horizon} avant)" if horizon else "Prévu",
+        mode="lines",
+        line={"color": style.FORECAST, "width": 1.8},
+        hovertemplate="%{y:.2f} kWh",
+    )
+    fig.update_xaxes(tickformat="%H:%M", hoverformat="%H:%M")
+    return themed(fig, UNIT_15MIN)
+
+
+def hourly_errors(errors: pd.DataFrame) -> go.Figure:
+    """Écart moyen absolu par heure de la journée (barres).
+
+    Args:
+        errors: Colonnes ``hour`` (0-23) et ``mae``.
+
+    Returns:
+        La figure.
+    """
+    fig = go.Figure(
+        go.Bar(
+            x=errors["hour"],
+            y=errors["mae"],
+            marker={"color": "rgba(255,122,26,0.75)", "cornerradius": 4},
+            customdata=(errors["hour"] + 1) % 24,
+            hovertemplate="%{x} h – %{customdata} h : %{y:.2f} kWh<extra></extra>",
+        )
+    )
+    fig.update_xaxes(
+        tickmode="array",
+        tickvals=list(range(0, 24, 3)),
+        ticktext=[f"{h} h" for h in range(0, 24, 3)],
+        range=[-0.5, 23.5],
+        showspikes=False,
+    )
+    fig.update_layout(hovermode="closest", bargap=0.25)
+    return themed(fig, "écart moyen (kWh / 15 min)", height=260)

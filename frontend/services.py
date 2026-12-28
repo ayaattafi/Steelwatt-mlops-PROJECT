@@ -211,3 +211,23 @@ def service_state() -> ServiceState:
     minutes = info.data.get("horizon_minutes") if info.ok else None
     required = info.data.get("required_observations") if info.ok else None
     return ServiceState(online, info, horizon_label(minutes), required)
+
+
+def forecasts_for_targets(
+    measurements: pd.DataFrame,
+    first: int,
+    last: int,
+    required: int,
+    horizon_steps: int,
+) -> Forecasts:
+    """Prévisions dont l'instant prévu est entre les positions ``first`` et ``last``.
+
+    N'envoie que les mesures utiles : la prévision de la position ``p`` est
+    faite à ``p - horizon_steps`` avec les ``required`` mesures qui précèdent.
+    Les premiers instants d'un fichier peuvent rester sans prévision.
+    """
+    start = max(0, first - horizon_steps - required + 1)
+    end = last - horizon_steps + 1  # exclu
+    if end - start < required:
+        return Forecasts(EMPTY_FORECASTS)
+    return forecasts(measurements.iloc[start:end], required)

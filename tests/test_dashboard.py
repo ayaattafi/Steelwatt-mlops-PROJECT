@@ -20,15 +20,20 @@ from analyses import (
     MIN_BASE_FOR_PERCENT,
     NORMAL,
     alert_level,
+    complete_days,
     daily_energy,
+    day_comparison,
     default_threshold,
     energy_vs_previous,
+    errors_by_hour,
     exceedances,
     last_hours,
+    largest_gaps,
     latest_reading,
     peak,
     period_label,
     recent_accuracy,
+    to_export,
     usual_peak_hour,
     variation,
 )
@@ -437,3 +442,98 @@ def test_forecast_page_when_service_is_down(monkeypatch: pytest.MonkeyPatch) -> 
     facts = next(m.value for m in app.main.markdown if 'class="sw-fact"' in m.value)
     assert "quarts d&#x27;heure au-dessus" in facts
     assert "Donnée insuffisante" in facts
+
+
+# --- Page Journée --------------------------------------------------------------
+
+
+def _day_frame() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Deux jours complets et des prévisions pour une partie du second."""
+    data = _measures([float(i % 96) for i in range(192)])
+    second = data["timestamp"].iloc[96:]
+    forecasts = pd.DataFrame(
+        {
+            "target_timestamp": second.iloc[:10].to_numpy(),
+            "prediction_kwh": [float(i) + (5.0 if i == 3 else 1.0) for i in range(10)],
+        }
+    )
+    return data, forecasts
+
+
+def test_day_comparison_errors_and_gaps() -> None:
+    """Réel/prévu du jour, erreurs par heure et plus gros écarts."""
+    data, forecasts = _day_frame()
+    days = complete_days(data)
+    assert days == [pd.Timestamp("2018-01-01"), pd.Timestamp("2018-01-02")]
+    comparison = day_comparison(data, forecasts, days[1])
+    assert len(comparison) == 96
+    assert comparison["prevu"].notna().sum() == 10
+    assert comparison["ecart"].iloc[0] == pytest.approx(1.0)
+    hourly = errors_by_hour(comparison)
+    assert hourly["hour"].tolist() == [0, 1, 2]
+    assert hourly["mae"].iloc[0] == pytest.approx(2.0)  # (1 + 1 + 1 + 5) / 4
+    gaps = largest_gaps(comparison, count=2)
+    assert gaps["ecart"].tolist() == [5.0, 1.0]
+
+
+def test_export_is_spreadsheet_friendly() -> None:
+    """CSV français : « ; », virgule décimale, BOM pour Excel."""
+    data, forecasts = _day_frame()
+    comparison = day_comparison(data, forecasts, pd.Timestamp("2018-01-02"))
+    text = to_export(comparison).decode("utf-8-sig").splitlines()
+    assert text[0] == "horodatage;reel_kwh;prevu_kwh;ecart_kwh"
+    assert text[1] == "2018-01-02 00:15;0,000;1,000;1,000"
+    assert text[-1].endswith(";;")  # pas de prévision : cellules vides
+
+
+def test_targeted_forecasts_send_only_needed_measurements(
+    monkeypatch: pytest.MonkeyPatch, example: pd.DataFrame
+) -> None:
+    """Une journée : passé requis + horizon avant le jour, rien après."""
+    received = _mock_api(monkeypatch, prediction=1.0)
+    monkeypatch.setattr(services.st, "session_state", {})
+    result = services.forecasts_for_targets(example, 500, 595, 97, 4)
+    assert len(received[0]) == 96 + 96
+    assert result.frame["target_timestamp"].iloc[0] == example["timestamp"].iloc[500]
+    assert result.frame["target_timestamp"].iloc[-1] == example["timestamp"].iloc[595]
+    # Pas assez de passé : aucune requête.
+    assert services.forecasts_for_targets(example, 0, 10, 97, 4).frame.empty
+
+
+def test_day_page_compares_forecast_and_actual(
+    monkeypatch: pytest.MonkeyPatch, example: pd.DataFrame
+) -> None:
+    """Journée : dernier jour complet par défaut, MAE/RMSE, couverture partielle."""
+    received = _mock_api(monkeypatch, prediction=60.0)
+    app = _app(monkeypatch)
+    app.run()
+    app.switch_page("views/journee.py").run()
+    assert not app.exception
+    days = complete_days(example)
+    assert app.selectbox[0].value == days[-1]
+    comparison = day_comparison(example, services.EMPTY_FORECASTS, days[-1])
+    cards = _cards(app)
+    assert _value(cards["Énergie réelle"]) == number(comparison["reel"].sum(), 0)
+    mae = (comparison["reel"] - 60.0).abs().mean()
+    assert _value(cards["Erreur moyenne (MAE)"]) == number(mae)
+    assert len(received[-1]) == 96 + 96
+    table = next(m.value for m in app.main.markdown if 'class="sw-table"' in m.value)
+    assert table.count("<tr>") == 6  # en-tête + 5 écarts
+
+    # Premier jour : pas assez de passé pour tout prévoir.
+    app.selectbox[0].set_value(days[0]).run()
+    assert not app.exception
+    # 22/11 : 52 mesures ; prévisions à partir de la position 96 + 4.
+    assert "48/96 prévus" in _cards(app)["Énergie prévue"]
+
+
+def test_day_page_when_service_is_down(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Service arrêté : réel du jour affiché, erreurs « — », pas de jargon."""
+    app = _app(monkeypatch)
+    app.run()
+    app.switch_page("views/journee.py").run()
+    assert not app.exception
+    cards = _cards(app)
+    assert _value(cards["Énergie réelle"]) != "—"
+    assert _value(cards["Erreur moyenne (MAE)"]) == "—"
+    assert "ne répond pas" in app.main.warning[0].value

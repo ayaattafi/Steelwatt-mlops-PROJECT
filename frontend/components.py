@@ -181,3 +181,35 @@ def rows(items: list[Row]) -> None:
         ),
         unsafe_allow_html=True,
     )
+
+
+def table(
+    headers: list[str], body: list[list[str]], colors: list[str] | None = None
+) -> None:
+    """Tableau simple : première colonne à gauche, chiffres alignés à droite.
+
+    Args:
+        headers: Intitulés des colonnes.
+        body: Lignes de cellules déjà formatées.
+        colors: Couleur facultative de chaque colonne (vide : couleur du texte).
+    """
+    colors = colors or [""] * len(headers)
+    head = "".join(f"<th>{html.escape(h)}</th>" for h in headers)
+    rows_html = "".join(
+        "<tr>"
+        + "".join(
+            (
+                f'<td style="color:{c}">{html.escape(v)}</td>'
+                if c
+                else f"<td>{html.escape(v)}</td>"
+            )
+            for v, c in zip(row, colors)
+        )
+        + "</tr>"
+        for row in body
+    )
+    st.markdown(
+        f'<table class="sw-table"><thead><tr>{head}</tr></thead>'
+        f"<tbody>{rows_html}</tbody></table>",
+        unsafe_allow_html=True,
+    )

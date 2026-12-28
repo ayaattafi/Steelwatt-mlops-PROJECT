@@ -244,10 +244,9 @@ def _app(monkeypatch: pytest.MonkeyPatch, url: str = DOWN_URL) -> AppTest:
 @pytest.mark.parametrize(
     ("page", "button"),
     [
-        ("views/journee.py", True),
         ("views/etat.py", False),
     ],
-    ids=["journee", "etat"],
+    ids=["etat"],
 )
 def test_pages_show_message_when_api_is_down(
     monkeypatch: pytest.MonkeyPatch, page: str, button: bool
@@ -260,35 +259,6 @@ def test_pages_show_message_when_api_is_down(
         app.main.button[0].click().run()
     assert not app.exception
     assert any("injoignable" in e.value for e in app.error)
-
-
-def test_journee_page_shows_errors(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Page Journée : MAE et RMSE calculées sur les prévisions de l'API."""
-    measurements = read_measurements(EXAMPLE_CSV)
-    stamps = measurements["timestamp"].iloc[96:]
-    batch = {
-        "model_name": "xgboost",
-        "model_version": "5",
-        "n_predictions": len(stamps),
-        "predictions": [
-            {
-                "timestamp": (t - pd.Timedelta(hours=1)).isoformat(),
-                "target_timestamp": t.isoformat(),
-                "prediction_kwh": 1.0,
-            }
-            for t in stamps
-        ],
-    }
-    monkeypatch.setattr(ApiClient, "predict_batch", lambda self, obs: batch)
-    app = _app(monkeypatch)
-    app.run()
-    app.switch_page("views/journee.py").run()
-    app.main.button[0].click().run()
-    assert not app.exception
-    labels = [m.label for m in app.metric]
-    assert labels == ["Prévisions", "MAE (erreur moyenne)", "RMSE"]
-    expected = float(np.mean(np.abs(1.0 - measurements["usage_kwh"].iloc[96:])))
-    assert app.metric[1].value == format_kwh(expected)
 
 
 def test_etat_page_shows_model_info(monkeypatch: pytest.MonkeyPatch) -> None:

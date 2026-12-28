@@ -64,7 +64,20 @@ h3 {{ font-size: 1.05rem !important; margin: 0 0 .4rem 0 !important; }}
 .sw-row-label {{ color: {MUTED}; font-size: .92rem; }}
 .sw-row-value {{ color: {TEXT}; font-weight: 650; font-size: 1rem;
   white-space: nowrap; }}
-.sw-note {{ color: {MUTED}; font-size: .8rem; }}
+.sw-table {{ width: 100%; border-collapse: collapse; font-size: .92rem;
+  border: none !important; }}
+.sw-table th, .sw-table td {{ border-left: none !important;
+  border-right: none !important;
+  border-top: none !important; background: transparent !important; }}
+.sw-table th {{ color: {MUTED}; font-size: .74rem; font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .05em; text-align: right; padding: .4rem .5rem;
+  border-bottom: 1px solid {CARD_BORDER}; }}
+.sw-table td {{ color: {TEXT}; text-align: right; padding: .55rem .5rem;
+  border-bottom: 1px solid {CARD_BORDER}; white-space: nowrap; }}
+.sw-table th:first-child, .sw-table td:first-child {{ text-align: left; }}
+.sw-table tr:last-child td {{ border-bottom: none; }}
+.sw-note {{ color: {MUTED} !important; font-size: .8rem !important; }}
 </style>
 """
 
