@@ -184,7 +184,10 @@ def rows(items: list[Row]) -> None:
 
 
 def table(
-    headers: list[str], body: list[list[str]], colors: list[str] | None = None
+    headers: list[str],
+    body: list[list[str]],
+    colors: list[str] | None = None,
+    wrap_last: bool = False,
 ) -> None:
     """Tableau simple : première colonne à gauche, chiffres alignés à droite.
 
@@ -192,6 +195,7 @@ def table(
         headers: Intitulés des colonnes.
         body: Lignes de cellules déjà formatées.
         colors: Couleur facultative de chaque colonne (vide : couleur du texte).
+        wrap_last: Dernière colonne en texte libre (aligné à gauche, à la ligne).
     """
     colors = colors or [""] * len(headers)
     head = "".join(f"<th>{html.escape(h)}</th>" for h in headers)
@@ -208,8 +212,9 @@ def table(
         + "</tr>"
         for row in body
     )
+    css = "sw-table sw-wrap-last" if wrap_last else "sw-table"
     st.markdown(
-        f'<table class="sw-table"><thead><tr>{head}</tr></thead>'
+        f'<table class="{css}"><thead><tr>{head}</tr></thead>'
         f"<tbody>{rows_html}</tbody></table>",
         unsafe_allow_html=True,
     )

@@ -445,3 +445,44 @@ def daily_cost(days: pd.DataFrame, currency: str) -> go.Figure:
     fig.update_layout(barmode="stack", bargap=0.25)
     fig.update_xaxes(type="category", showspikes=False, tickangle=0, nticks=10)
     return themed(fig, f"coût estimé ({currency} / jour)", height=360)
+
+
+def scatter_actual_predicted(pairs: pd.DataFrame) -> go.Figure:
+    """Nuage réel contre prévu, avec la diagonale « prévision parfaite ».
+
+    Args:
+        pairs: Colonnes ``timestamp``, ``reel`` et ``prevu`` (kWh / 15 min).
+
+    Returns:
+        La figure.
+    """
+    top = float(max(pairs["reel"].max(), pairs["prevu"].max(), 1.0)) * 1.05
+    fig = go.Figure()
+    fig.add_scatter(
+        x=[0, top],
+        y=[0, top],
+        name="Prévision parfaite",
+        mode="lines",
+        line={"color": style.MUTED, "width": 1.2, "dash": "dash"},
+        hoverinfo="skip",
+    )
+    fig.add_scatter(
+        x=pairs["reel"],
+        y=pairs["prevu"],
+        name="Quarts d'heure prévus",
+        mode="markers",
+        marker={"color": style.FORECAST, "size": 5, "opacity": 0.45},
+        customdata=pairs["timestamp"].dt.strftime("%d/%m %H:%M"),
+        hovertemplate="%{customdata}<br>réel %{x:.2f} kWh<br>prévu %{y:.2f} kWh"
+        "<extra></extra>",
+    )
+    fig.update_layout(hovermode="closest")
+    fig.update_xaxes(
+        title_text="réel (kWh / 15 min)",
+        title_font={"color": style.MUTED, "size": 12},
+        range=[0, top],
+        showspikes=False,
+    )
+    fig = themed(fig, "prévu (kWh / 15 min)", height=420)
+    fig.update_yaxes(range=[0, top])
+    return fig

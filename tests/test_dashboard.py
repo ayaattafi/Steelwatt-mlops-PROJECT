@@ -17,6 +17,7 @@ import services
 from analyses import (
     ALERT,
     Tariff,
+    actual_vs_predicted,
     ATTENTION,
     MIN_BASE_FOR_PERCENT,
     NORMAL,
@@ -28,6 +29,7 @@ from analyses import (
     daily_energy,
     day_comparison,
     default_threshold,
+    describe_feature,
     emissions_tonnes,
     energy_vs_previous,
     errors_by_hour,
@@ -674,3 +676,95 @@ def test_cost_page_uses_user_inputs(monkeypatch: pytest.MonkeyPatch) -> None:
     app.selectbox(key="cost_currency").set_value("DT").run()
     assert "DT" in _cards(app)["Coût estimé sur la période"]
     assert not app.main.warning
+
+
+# --- Page Modèle et règles communes --------------------------------------------
+
+DASHBOARD_PAGES = [
+    "views/accueil.py",
+    "views/prevision.py",
+    "views/journee.py",
+    "views/analyse.py",
+    "views/cout.py",
+]
+TECHNICAL_TERMS = ("API", "JSON", "/predict", "/health", "/model-info", "uvicorn")
+
+
+def test_feature_descriptions_are_plain_french() -> None:
+    """Variables expliquées simplement ; retards traduits en durée."""
+    assert describe_feature("lag_96") == "Consommation 24 h avant la dernière mesure"
+    assert describe_feature("lag_1") == "Consommation 15 min avant la dernière mesure"
+    assert describe_feature("NSM_target") == "Heure de l'instant prévu"
+    assert describe_feature("inconnue") == "inconnue"
+
+
+def test_actual_vs_predicted_keeps_known_actuals() -> None:
+    """Seuls les instants prévus dont le réel est connu sont comparés."""
+    data = _measures([1.0, 2.0])
+    forecasts = pd.DataFrame(
+        {
+            "timestamp": data["timestamp"],  # comme les prévisions de l'API
+            "target_timestamp": [
+                data["timestamp"].iloc[1],
+                data["timestamp"].iloc[1] + pd.Timedelta(minutes=15),
+            ],
+            "prediction_kwh": [2.5, 9.0],
+        }
+    )
+    pairs = actual_vs_predicted(data, forecasts)
+    assert pairs[["reel", "prevu"]].values.tolist() == [[2.0, 2.5]]
+
+
+def test_model_page_shows_scores_and_live_error(
+    monkeypatch: pytest.MonkeyPatch, example: pd.DataFrame
+) -> None:
+    """Modèle : version, scores de validation lus, erreur sur les données."""
+    received = _mock_api(monkeypatch, prediction=60.0)
+    app = _app(monkeypatch)
+    app.run()
+    app.switch_page("views/modele.py").run()
+    assert not app.exception
+    cards = _cards(app)
+    assert _value(cards["Modèle en service"]) == "xgboost"
+    assert "v5" in cards["Modèle en service"]
+    assert _value(cards["Erreur moyenne (validation)"]) == "6,59"
+    pairs = example["usage_kwh"].iloc[100:]  # prévisions dès la position 96 + 4
+    assert _value(cards["Erreur sur vos données"]) == number(
+        (pairs - 60.0).abs().mean()
+    )
+    assert [len(r) for r in received[-2:]] == [2000, 2688 - 1904]
+    tables = [m.value for m in app.main.markdown if "sw-table" in m.value]
+    assert any("Usage_kWh" in t and "dernier quart d" in t for t in tables)
+    assert any("/predict/batch" in t for t in tables)  # technique autorisé ici
+
+
+def test_model_page_shows_full_error_when_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Modèle, service arrêté : message technique complet, cartes « — »."""
+    app = _app(monkeypatch)
+    app.run()
+    app.switch_page("views/modele.py").run()
+    assert not app.exception
+    assert "injoignable" in app.main.error[0].value
+    assert _value(_cards(app)["Modèle en service"]) == "—"
+
+
+@pytest.mark.parametrize("page", DASHBOARD_PAGES)
+@pytest.mark.parametrize("online", [True, False], ids=["en_ligne", "arrete"])
+def test_dashboard_pages_have_no_technical_terms(
+    monkeypatch: pytest.MonkeyPatch, page: str, online: bool
+) -> None:
+    """Hors page Modèle : aucun terme technique, service en ligne ou non."""
+    if online:
+        _mock_api(monkeypatch, prediction=60.0)
+    app = _app(monkeypatch)
+    app.run()
+    app.switch_page(page).run()
+    assert not app.exception
+    texts = [m.value for m in app.main.markdown if "<style>" not in m.value]
+    texts += [w.value for w in app.main.warning] + [e.value for e in app.main.error]
+    texts += [i.value for i in app.main.info]
+    for text in texts:
+        for term in TECHNICAL_TERMS:
+            assert term not in text, f"{page} : « {term} » dans {text[:80]}"

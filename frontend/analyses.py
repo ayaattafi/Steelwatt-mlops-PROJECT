@@ -525,3 +525,54 @@ def costliest_hours(
 def emissions_tonnes(kwh: float, factor_kg_per_kwh: float) -> float:
     """Émissions estimées (t CO2e) = énergie x facteur d'émission."""
     return kwh * factor_kg_per_kwh / 1000
+
+
+# --- Page Modèle ---------------------------------------------------------------
+
+FEATURE_DESCRIPTIONS: dict[str, str] = {
+    "Usage_kWh": "Consommation du dernier quart d'heure",
+    "rolling_mean_4": "Consommation moyenne de la dernière heure",
+    "Lagging_Current_Reactive.Power_kVarh": "Énergie réactive inductive (kVarh)",
+    "Leading_Current_Reactive_Power_kVarh": "Énergie réactive capacitive (kVarh)",
+    "Lagging_Current_Power_Factor": "Facteur de puissance inductif (%)",
+    "Leading_Current_Power_Factor": "Facteur de puissance capacitif (%)",
+    "NSM": "Heure de la dernière mesure (secondes depuis minuit)",
+    "NSM_target": "Heure de l'instant prévu",
+    "WeekStatus": "Jour ouvré ou week-end",
+    "Day_of_week": "Jour de la semaine",
+    "Load_Type": "Type de charge",
+}
+
+
+def describe_feature(name: str) -> str:
+    """Explication simple d'une variable du modèle (nom brut si inconnue)."""
+    if name in FEATURE_DESCRIPTIONS:
+        return FEATURE_DESCRIPTIONS[name]
+    if name.startswith("lag_") and name[4:].isdigit():
+        minutes = int(name[4:]) * 15
+        delay = f"{minutes // 60} h" if minutes % 60 == 0 else f"{minutes} min"
+        return f"Consommation {delay} avant la dernière mesure"
+    return name
+
+
+def actual_vs_predicted(
+    measurements: pd.DataFrame, forecasts: pd.DataFrame
+) -> pd.DataFrame:
+    """Paires (réel, prévu) pour les instants prévus dont le réel est connu.
+
+    Returns:
+        Colonnes ``timestamp``, ``reel`` et ``prevu``.
+    """
+    joined = measurements[[TIMESTAMP, USAGE]].merge(
+        forecasts[["target_timestamp", "prediction_kwh"]],
+        left_on=TIMESTAMP,
+        right_on="target_timestamp",
+        how="inner",
+    )
+    return pd.DataFrame(
+        {
+            TIMESTAMP: joined[TIMESTAMP],
+            "reel": joined[USAGE].astype(float),
+            "prevu": joined["prediction_kwh"].astype(float),
+        }
+    )

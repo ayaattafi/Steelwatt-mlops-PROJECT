@@ -1,4 +1,4 @@
-"""Tests du front Streamlit : client HTTP, lecture du CSV et pages.
+"""Tests du front Streamlit : client HTTP et lecture du CSV.
 
 Aucune vraie API n'est lancée : les réponses sont simulées (httpx.MockTransport
 ou remplacement des méthodes du client), ou l'API est volontairement injoignable.
@@ -7,14 +7,12 @@ ou remplacement des méthodes du client), ou l'API est volontairement injoignabl
 from __future__ import annotations
 
 import io
-from pathlib import Path
 from typing import Any
 
 import httpx
 import numpy as np
 import pandas as pd
 import pytest
-from streamlit.testing.v1 import AppTest
 
 import api_client
 from api_client import ApiClient, ApiError, format_validation_error
@@ -28,9 +26,6 @@ from mesures import (
     read_measurements,
     to_observations,
 )
-
-APP = Path(__file__).resolve().parents[1] / "frontend" / "app.py"
-DOWN_URL = "http://127.0.0.1:9"  # aucun service n'écoute sur ce port
 
 
 def _client(handler) -> ApiClient:
@@ -230,72 +225,3 @@ def test_comparison_and_metrics_on_known_values() -> None:
 def test_format_kwh_uses_french_notation() -> None:
     """Virgule décimale et espace pour les milliers."""
     assert format_kwh(1234.5) == "1 234,50 kWh"
-
-
-# --- Pages Streamlit -----------------------------------------------------------
-
-
-def _app(monkeypatch: pytest.MonkeyPatch, url: str = DOWN_URL) -> AppTest:
-    """Application de test pointant vers l'adresse donnée."""
-    monkeypatch.setenv("API_URL", url)
-    return AppTest.from_file(str(APP), default_timeout=60)
-
-
-@pytest.mark.parametrize(
-    ("page", "button"),
-    [
-        ("views/etat.py", False),
-    ],
-    ids=["etat"],
-)
-def test_pages_show_message_when_api_is_down(
-    monkeypatch: pytest.MonkeyPatch, page: str, button: bool
-) -> None:
-    """API arrêtée : chaque page affiche le message français, sans planter."""
-    app = _app(monkeypatch)
-    app.run()
-    app.switch_page(page).run()
-    if button:
-        app.main.button[0].click().run()
-    assert not app.exception
-    assert any("injoignable" in e.value for e in app.error)
-
-
-def test_etat_page_shows_model_info(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Page État : santé et description du modèle."""
-    monkeypatch.setattr(
-        ApiClient, "health", lambda self: {"status": "ok", "model_loaded": True}
-    )
-    monkeypatch.setattr(
-        ApiClient,
-        "model_info",
-        lambda self: {
-            "model_name": "xgboost",
-            "model_type": "tabular",
-            "model_version": "5",
-            "selection_metric": "val_rmse",
-            "validation_metrics": {"rmse": 13.11, "mae": 6.59},
-            "horizon_minutes": 60,
-            "required_observations": 97,
-            "features": ["Usage_kWh", "lag_1"],
-        },
-    )
-    app = _app(monkeypatch)
-    app.run()
-    app.switch_page("views/etat.py").run()
-    assert not app.exception
-    assert app.success[0].value == "API en ligne, modèle chargé."
-    assert [m.value for m in app.metric] == ["xgboost", "5", "60 min", "97"]
-
-
-def test_etat_page_without_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Page État : API en ligne sans modèle = avertissement."""
-    monkeypatch.setattr(
-        ApiClient,
-        "health",
-        lambda self: {"status": "unavailable", "model_loaded": False},
-    )
-    app = _app(monkeypatch)
-    app.run()
-    app.switch_page("views/etat.py").run()
-    assert "aucun modèle" in app.warning[0].value

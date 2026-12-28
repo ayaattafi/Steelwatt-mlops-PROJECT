@@ -77,6 +77,9 @@ h3 {{ font-size: 1.05rem !important; margin: 0 0 .4rem 0 !important; }}
   border-bottom: 1px solid {CARD_BORDER}; white-space: nowrap; }}
 .sw-table th:first-child, .sw-table td:first-child {{ text-align: left; }}
 .sw-table tr:last-child td {{ border-bottom: none; }}
+.sw-wrap-last td:first-child, .sw-wrap-last td:last-child {{ white-space: normal; }}
+.sw-wrap-last td:last-child, .sw-wrap-last th:last-child {{ text-align: left;
+  color: {MUTED}; font-size: .85rem; overflow-wrap: anywhere; }}
 .sw-note {{ color: {MUTED} !important; font-size: .8rem !important; }}
 </style>
 """
