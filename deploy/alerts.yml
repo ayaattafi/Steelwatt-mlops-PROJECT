@@ -1,0 +1,22 @@
+groups:
+  - name: steelwatt
+    rules:
+      - alert: DriftShareHigh
+        expr: steelwatt_drift_share >= 0.30
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} des features ont dérivé : réentraînement requis."
+
+      - alert: ModelNotLoaded
+        expr: steelwatt_model_loaded == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "L'API {{ $labels.color }} ne sert aucun modèle."
+
+      - alert: PredictionLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(steelwatt_prediction_latency_seconds_bucket{endpoint="predict"}[5m]))) > 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Latence p95 de /predict au-dessus de 100 ms."

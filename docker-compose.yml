@@ -1,17 +1,38 @@
-# Lance l'API et le front ensemble :
-#   docker compose up --build        puis http://localhost:8501 (front)
-#                                          et http://localhost:8000/docs (API)
-# Les ports publiés se changent avec API_PORT et FRONT_PORT.
+# docker compose up --build
+#   front       http://localhost:8501
+#   API (nginx) http://localhost:8000/docs   -> api-blue ou api-green
+#   Prometheus  http://localhost:9090        Pushgateway http://localhost:9091
+# Bascule blue/green : deploy/switch.sh
 name: steelwatt
 
+x-api: &api
+  build:
+    context: .
+    dockerfile: Dockerfile
+    args:
+      WITH_SERIES: ${WITH_SERIES:-false}
+  restart: unless-stopped
+
 services:
-  api:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    image: steelwatt-api:latest
+  api-blue:
+    <<: *api
+    image: steelwatt-api:blue
+
+  api-green:
+    <<: *api
+    image: steelwatt-api:green
+
+  nginx:
+    image: nginx:1.27-alpine
+    environment:
+      ACTIVE: ${ACTIVE:-blue}
+    volumes:
+      - ./deploy/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "${API_PORT:-8000}:80"
+    depends_on:
+      api-blue:
+        condition: service_healthy
     restart: unless-stopped
 
   front:
@@ -19,11 +40,24 @@ services:
       context: ./frontend
     image: steelwatt-front:latest
     environment:
-      # « api » est le nom du service ci-dessus : Docker le résout en adresse.
-      API_URL: http://api:8000
+      API_URL: http://nginx:80
     ports:
       - "${FRONT_PORT:-8501}:8501"
     depends_on:
-      api:
-        condition: service_healthy   # le front attend que /health réponde 200
+      - nginx
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/alerts.yml:/etc/prometheus/alerts.yml:ro
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    restart: unless-stopped
+
+  pushgateway:
+    image: prom/pushgateway:v1.11.1
+    ports:
+      - "${PUSHGATEWAY_PORT:-9091}:9091"
     restart: unless-stopped

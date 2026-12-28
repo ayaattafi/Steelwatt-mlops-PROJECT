@@ -95,10 +95,10 @@ GitHub (PR) ──► Actions CI (lint + pytest) + rapport CML ──► Image D
 
 ## 6. Planning Prévisionnel & Validation Enseignant
 
-* [ ] **Jalon 1 (S2) :** Dépôt initialisé, Synopsis validé, Dataset importé sous DVC
-* [ ] **Jalon 2 (S4) :** Pipeline DVC + MLflow fonctionnels, 1ers tests Pytest
-* [ ] **Jalon 3 (S5) :** API FastAPI opérationnelle, Dockerfile validé, Workflow CI actif
-* [ ] **Jalon 4 (S6) :** Flow Prefect orchestré, Détection de drift & Prometheus
+* [x] **Jalon 1 (S2) :** Dépôt initialisé, Synopsis validé, Dataset importé sous DVC
+* [x] **Jalon 2 (S4) :** Pipeline DVC + MLflow fonctionnels, 1ers tests Pytest
+* [x] **Jalon 3 (S5) :** API FastAPI opérationnelle, Dockerfile validé, Workflow CI actif
+* [x] **Jalon 4 (S6) :** Flow Prefect orchestré, Détection de drift & Prometheus
 * [ ] **Jalon Final (S8) :** Tag `v1.0-release`, Rapport PDF et Soutenance
 
 > **Avis de l'Enseignant :** `[  ] VALIDÉ  /  [  ] À REVOIR`  

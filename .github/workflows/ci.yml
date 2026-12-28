@@ -25,6 +25,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
+          pip install torch==2.16.0 --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements-dev.txt
           pip install -e . --no-deps
 
@@ -37,7 +38,66 @@ jobs:
       - name: Tests (pytest + coverage)
         run: pytest --cov --cov-report=term-missing --cov-report=xml
 
-      # TODO Jalon 2 : `dvc pull` depuis DagsHub (secrets DAGSHUB_USER / DAGSHUB_TOKEN)
-      #                puis `dvc repro` pour reproduire le pipeline.
-      # TODO Jalon 2-3 : rapport CML (iterative/setup-cml) publiant MAE / RMSE / R²
-      #                  vs persistance et le graphe réel vs prévu en commentaire de PR.
+  cml-report:
+    if: github.event_name == 'pull_request'
+    needs: lint-test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: iterative/setup-cml@v2
+
+      - name: Rapport de métriques sur la PR
+        env:
+          REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python - <<'EOF' > report.md
+          import json
+          m = json.load(open("reports/metrics.json"))
+          t = json.load(open("reports/train_metrics.json"))
+          print(f"## SteelWatt — champion `{t['champion']}` (registry v{t['registry_version']})\n")
+          print("| Période | MAE | RMSE | R² | MAE persistance | Gain |")
+          print("|---|---:|---:|---:|---:|---:|")
+          for name, label in (("val", "Validation (sept.–oct.)"), ("prod", "Test (nov.–déc.)")):
+              r = m[name]
+              print(f"| {label} | {r['mae']:.2f} | {r['rmse']:.2f} | {r['r2']:.3f} | {r['persistence_mae']:.2f} | {100 * r['gain_vs_persistence']:.1f} % |")
+          print()
+          print(open("reports/model_comparison.md").read())
+          print("![Réel vs prévu](reports/figures/pred_vs_actual.png)")
+          print("![LSTM](reports/figures/lstm_loss.png)")
+          EOF
+          cml comment create report.md
+
+  docker:
+    needs: lint-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Récupérer le champion depuis DagsHub (DVC)
+        env:
+          DAGSHUB_TOKEN: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          pip install "dvc[s3]==3.67.1"
+          dvc remote modify origin --local access_key_id "$DAGSHUB_TOKEN"
+          dvc remote modify origin --local secret_access_key "$DAGSHUB_TOKEN"
+          dvc pull models/model.joblib
+
+      - name: Construire et tester l'image de l'API
+        run: |
+          docker build -t steelwatt-api .
+          docker run -d --name api -p 8000:8000 steelwatt-api
+          for i in $(seq 1 30); do
+            curl -fs http://localhost:8000/health && break
+            sleep 2
+          done
+          curl -fs http://localhost:8000/health
+          curl -fs -X POST http://localhost:8000/predict -H "Content-Type: application/json" -d @examples/predict_request.json
+          docker rm -f api

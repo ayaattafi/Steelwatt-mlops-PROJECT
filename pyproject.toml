@@ -35,6 +35,10 @@ dependencies = [
     "uvicorn>=0.29",
     "pydantic>=2.6",
     "prometheus-client>=0.20",
+    "httpx>=0.27",
+    "scipy>=1.12",
+    "prefect>=3",
+    "evidently>=0.7",
 ]
 
 [project.scripts]
@@ -44,6 +48,7 @@ steelwatt-featurize = "steelwatt.features.build:main"
 steelwatt-split = "steelwatt.features.split:main"
 steelwatt-train = "steelwatt.models.train:main"
 steelwatt-evaluate = "steelwatt.models.evaluate:main"
+steelwatt-monitoring = "steelwatt.monitoring.flows:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

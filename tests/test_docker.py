@@ -84,11 +84,33 @@ def test_dockerignore_is_a_whitelist() -> None:
     assert not any(a.startswith(("data", ".dvc", ".git", ".env")) for a in allowed)
 
 
-def test_compose_wires_front_to_healthy_api() -> None:
-    """Le front appelle l'API par son nom de service et attend qu'elle soit saine."""
+def test_compose_runs_blue_green_behind_nginx() -> None:
+    """Deux API derrière Nginx, le front parle au proxy, Prometheus scrape le tout."""
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     services = compose["services"]
-    assert set(services) == {"api", "front"}
-    front = services["front"]
-    assert front["environment"]["API_URL"] == "http://api:8000"
-    assert front["depends_on"]["api"]["condition"] == "service_healthy"
+    assert set(services) == {
+        "api-blue",
+        "api-green",
+        "nginx",
+        "front",
+        "prometheus",
+        "pushgateway",
+    }
+    assert services["api-blue"]["image"] != services["api-green"]["image"]
+    assert services["nginx"]["depends_on"]["api-blue"]["condition"] == "service_healthy"
+    assert services["front"]["environment"]["API_URL"] == "http://nginx:80"
+
+    template = (ROOT / "deploy" / "nginx.conf.template").read_text(encoding="utf-8")
+    assert "api-${ACTIVE}" in template and "resolver 127.0.0.11" in template
+    prometheus = yaml.safe_load(
+        (ROOT / "deploy" / "prometheus.yml").read_text(encoding="utf-8")
+    )
+    targets = {
+        t for job in prometheus["scrape_configs"] for s in job["static_configs"] for t in s["targets"]
+    }
+    assert targets == {"api-blue:8000", "api-green:8000", "pushgateway:9091"}
+    alerts = yaml.safe_load((ROOT / "deploy" / "alerts.yml").read_text(encoding="utf-8"))
+    rules = {r["alert"]: r["expr"] for g in alerts["groups"] for r in g["rules"]}
+    assert rules["DriftShareHigh"] == "steelwatt_drift_share >= 0.30"
+    switch = (ROOT / "deploy" / "switch.sh").read_text(encoding="utf-8")
+    assert "nginx -s reload" in switch and "--wait" in switch

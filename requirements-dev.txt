@@ -2,7 +2,6 @@
 -r requirements.txt
 pytest==9.1.1
 pytest-cov==7.1.0
-httpx==0.28.1            # client HTTP du TestClient FastAPI et du front
 streamlit==1.69.0        # front (tests du dossier frontend/)
 plotly==5.24.1
 black==26.10.1

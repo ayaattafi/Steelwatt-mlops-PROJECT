@@ -48,3 +48,7 @@ Thumbs.db
 
 # --- MLflow (base locale) ---
 mlflow.db
+
+# --- Monitoring (sorties des flows Prefect) ---
+/data/production/
+/reports/drift/

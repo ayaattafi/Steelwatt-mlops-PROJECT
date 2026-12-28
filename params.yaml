@@ -52,3 +52,15 @@ train:
       max_epochs: 50
       patience: 5           # arrêt anticipé après 5 époques sans progrès
       validation_fraction: 0.1  # 10 % les plus récents du train pour l'arrêt
+
+monitoring:
+  production_dir: data/production
+  report_dir: reports/drift
+  drift_intensity: none       # none | low | moderate | critical (DriftSimulator)
+  window_days: 7              # jours récents comparés à l'entraînement
+  psi_threshold: 0.2
+  p_value: 0.05
+  drift_share_threshold: 0.30 # part de features en dérive qui déclenche le réentraînement
+  validation_days: 2          # derniers jours réservés au choix challenger / champion
+  production_cron: "*/15 * * * *"
+  monitoring_cron: "5 * * * *"
