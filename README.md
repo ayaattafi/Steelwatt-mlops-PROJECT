@@ -94,11 +94,14 @@ notebook).
 uvicorn steelwatt.api.main:app --host 0.0.0.0 --port 8000   # docs : http://127.0.0.1:8000/docs
 curl -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" \
      -d @examples/predict_request.json
+curl -X POST http://127.0.0.1:8000/predict/batch -H "Content-Type: application/json" \
+     -d @examples/predict_batch_request.json
 ```
 
 | Route | Rôle |
 |---|---|
 | `POST /predict` | Prévision de la consommation 1 h après la dernière observation reçue |
+| `POST /predict/batch` | Une prévision pour chaque instant d'une longue séquence (ex. 192 observations → 96 prévisions, une journée) |
 | `GET /health` | 200 si le modèle est chargé, 503 sinon |
 | `GET /metrics` | Compteurs Prometheus (prévisions, erreurs, latence, dernière valeur) |
 | `GET /model-info` | Modèle servi, version du registry, métriques de validation, nombre d'observations requis |
@@ -110,7 +113,8 @@ L'API recalcule les features avec **la même fonction** que l'entraînement
 (`compute_features`), ce qui évite tout écart entre entraînement et production.
 Le minimum d'observations dépend du modèle servi : 97 pour XGBoost (la feature
 `lag_96` demande la veille à la même heure, plus l'instant courant), 192 pour un
-LSTM de 96 pas. Exemple complet : `examples/predict_request.json`.
+LSTM de 96 pas. Exemples complets : `examples/predict_request.json` et
+`examples/predict_batch_request.json`.
 
 Le modèle chargé est `models/model.joblib` (copie DVC du champion du registry) ;
 les chemins se règlent avec `MODEL_PATH`, `TRAIN_REPORT_PATH` et `PARAMS_PATH`.
@@ -124,7 +128,7 @@ steelwatt-mlops/
 │   ├── raw/                   # CSV brut (sortie DVC, non versionné par git)
 │   └── processed/             # features, train / val / prod (sorties DVC)
 ├── models/model.joblib        # champion (sortie DVC)
-├── examples/                  # exemple de requête /predict
+├── examples/                  # exemples de requêtes /predict et /predict/batch
 ├── notebooks/
 │   └── 01_eda_check.ipynb     # vérification Load_Type / fuite de cible
 ├── reports/
