@@ -1,12 +1,10 @@
 """Tests des modèles, des métriques et de la persistance."""
 
-from __future__ import annotations
-
 import numpy as np
 import pandas as pd
 import pytest
 
-from steelwatt.models.baselines import PersistenceRegressor
+from steelwatt.models.baselines import Persistence
 from steelwatt.models.metrics import gain_vs_baseline, mape, regression_metrics
 from steelwatt.models.pipelines import TABULAR_MODEL_NAMES, build_model
 
@@ -21,11 +19,7 @@ SMALL_HYPERPARAMS = {
 
 @pytest.fixture
 def data() -> tuple[pd.DataFrame, pd.Series]:
-    """Fixture : petit jeu de données de régression.
-
-    Returns:
-        Les features et la cible.
-    """
+    """Fixture : petit jeu de données de régression."""
     rng = np.random.default_rng(0)
     x = pd.DataFrame(
         {
@@ -40,7 +34,7 @@ def data() -> tuple[pd.DataFrame, pd.Series]:
 def test_persistence_predicts_current_usage(data: tuple) -> None:
     """La persistance renvoie la consommation actuelle."""
     x, y = data
-    pred = PersistenceRegressor().fit(x, y).predict(x)
+    pred = Persistence().fit(x, y).predict(x)
     np.testing.assert_array_equal(pred, x["Usage_kWh"].to_numpy())
 
 
@@ -48,7 +42,7 @@ def test_persistence_requires_usage_column(data: tuple) -> None:
     """Sans colonne de consommation, la persistance refuse de s'entraîner."""
     x, y = data
     with pytest.raises(KeyError):
-        PersistenceRegressor().fit(x.drop(columns="Usage_kWh"), y)
+        Persistence().fit(x.drop(columns="Usage_kWh"), y)
 
 
 @pytest.mark.parametrize("name", TABULAR_MODEL_NAMES)

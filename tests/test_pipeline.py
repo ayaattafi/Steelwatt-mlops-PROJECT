@@ -6,8 +6,6 @@ Tout se passe dans un dossier temporaire avec une base MLflow dédiée et des
 modèles réduits : le test ne touche ni aux données ni au registry du projet.
 """
 
-from __future__ import annotations
-
 import json
 from pathlib import Path
 

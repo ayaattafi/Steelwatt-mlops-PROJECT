@@ -6,7 +6,6 @@
   "n_checks_failed": 0,
   "checks": {
     "columns": {
-      "name": "columns",
       "passed": true,
       "details": {
         "n_columns": 11,
@@ -15,14 +14,12 @@
       }
     },
     "dtypes": {
-      "name": "dtypes",
       "passed": true,
       "details": {
         "wrong_dtypes": {}
       }
     },
     "row_count": {
-      "name": "row_count",
       "passed": true,
       "details": {
         "n_rows": 35040,
@@ -30,28 +27,24 @@
       }
     },
     "missing_values": {
-      "name": "missing_values",
       "passed": true,
       "details": {
         "missing": {}
       }
     },
     "bounds": {
-      "name": "bounds",
       "passed": true,
       "details": {
         "out_of_bounds": {}
       }
     },
     "categories": {
-      "name": "categories",
       "passed": true,
       "details": {
         "unknown": {}
       }
     },
     "time_step": {
-      "name": "time_step",
       "passed": true,
       "details": {
         "start": "2018-01-01 00:15:00",

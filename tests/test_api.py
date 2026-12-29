@@ -1,9 +1,8 @@
 """Tests de l'API FastAPI : routes, validation Pydantic et cohérence des prévisions."""
 
-from __future__ import annotations
-
+import subprocess
+import sys
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -34,11 +33,7 @@ REPORT = {
 
 @pytest.fixture(scope="module")
 def raw() -> pd.DataFrame:
-    """Fixture : 6 jours bruts avec une consommation journalière bruitée.
-
-    Returns:
-        Le dataset brut synthétique, avec la colonne ``ts`` parsée.
-    """
+    """Fixture : 6 jours bruts avec une consommation journalière bruitée."""
     df = make_synthetic_df(96 * 6)
     rng = np.random.default_rng(1)
     df["Usage_kWh"] = 40 + 30 * np.sin(2 * np.pi * df["NSM"] / 86_400)
@@ -73,7 +68,7 @@ def _split_columns(svc: ModelService) -> tuple[list[str], list[str]]:
     return [f for f in svc.features if f not in categorical], categorical
 
 
-def _observations(raw: pd.DataFrame, end: int, n: int) -> list[dict[str, Any]]:
+def _observations(raw: pd.DataFrame, end: int, n: int) -> list:
     """Construit ``n`` observations JSON se terminant à la ligne ``end``."""
     rows = raw.iloc[end - n + 1 : end + 1]
     return [
@@ -347,3 +342,13 @@ def test_missing_library_does_not_crash_server(
     monkeypatch.setattr(ModelService, "from_files", staticmethod(fail))
     with TestClient(create_app()) as client:
         assert client.get("/health").status_code == 503
+
+
+def test_api_image_does_not_need_torch(tmp_path: Path) -> None:
+    """L'image API (sans PyTorch) doit pouvoir importer l'application."""
+    code = "import sys, steelwatt.api.main; print('torch' in sys.modules)"
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "False"

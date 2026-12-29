@@ -1,7 +1,5 @@
 """Tests du découpage temporel."""
 
-from __future__ import annotations
-
 import pandas as pd
 import pytest
 
@@ -11,11 +9,7 @@ from steelwatt.features.split import split_by_time
 
 @pytest.fixture
 def features() -> pd.DataFrame:
-    """Fixture : une ligne par jour de janvier à décembre 2018.
-
-    Returns:
-        Une table minimale avec l'horodatage de la cible.
-    """
+    """Fixture : une ligne par jour de janvier à décembre 2018."""
     stamps = pd.date_range("2018-01-01", "2018-12-31", freq="D")
     return pd.DataFrame({TARGET_TIMESTAMP: stamps, "x": range(len(stamps))})
 

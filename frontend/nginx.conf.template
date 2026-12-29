@@ -1,0 +1,12 @@
+server {
+    listen 8080;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Le navigateur appelle /api/... : Nginx relaie vers le proxy blue/green de l'API.
+    location /api/ {
+        proxy_pass ${API_UPSTREAM}/;
+        proxy_set_header Host $host;
+        proxy_read_timeout 60s;
+    }
+}

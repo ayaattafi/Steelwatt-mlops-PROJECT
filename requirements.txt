@@ -1,6 +1,6 @@
 # Dépendances d'exécution épinglées (Python 3.11).
 # Data
-pandas==3.1.0
+pandas==2.3.3  # Evidently 0.7 ne supporte pas encore pandas 3
 numpy==2.4.6
 scipy==1.17.1
 ucimlrepo==0.0.7
@@ -13,7 +13,6 @@ dvc-s3==3.3.0
 scikit-learn==1.9.1
 xgboost==3.2.0
 mlflow==3.17.2
-skops==0.16.0
 joblib==1.6.0
 matplotlib==3.11.2
 # Séries temporelles : ARIMA (statsmodels) et LSTM (PyTorch).
@@ -26,6 +25,8 @@ fastapi==0.150.0
 uvicorn==0.54.0
 pydantic==2.14.1
 # Orchestration & monitoring
+httpx==0.28.1
 prefect==3.9.0
+sqlalchemy==2.0.49  # le scheduler Prefect ne fonctionne pas avec SQLAlchemy 2.1
 evidently==0.7.23
 prometheus-client==0.26.0

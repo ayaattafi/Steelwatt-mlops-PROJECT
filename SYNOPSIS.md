@@ -87,7 +87,7 @@ GitHub (PR) ──► Actions CI (lint + pytest) + rapport CML ──► Image D
   * **Vieillissement des batteries de condensateurs** : la compensation de l'énergie réactive se dégrade, `Lagging_Current_Reactive.Power_kVarh` augmente et `Lagging_Current_Power_Factor` baisse.
   * **Pic de commandes** : le mix de production bascule vers la charge maximale (part de `Load_Type = Maximum_Load` doublée) et l'activité s'étend aux week-ends (`WeekStatus`), ce qui décale aussi les lags de consommation.
   * **Dérive saisonnière naturelle** : les données de novembre – décembre diffèrent de la période d'entraînement (janvier – août).
-* **Méthode d'injection de la dérive :** Module `DriftSimulator` (`src/monitoring/`) qui génère des lots de production à partir de novembre – décembre en appliquant un décalage gaussien sur les grandeurs électriques et un rééchantillonnage des catégories, avec une intensité paramétrable (faible / modérée / critique).
+* **Méthode d'injection de la dérive :** Classe `DriftSimulator` (`src/steelwatt/monitoring/simulator.py`) qui génère des lots de production à partir de novembre – décembre en appliquant un décalage gaussien sur les grandeurs électriques et un rééchantillonnage des catégories, avec une intensité paramétrable (faible / modérée / critique).
 * **Seuil d'alerte :** PSI $\ge 0.20$ sur une feature clé (puissance réactive, facteur de puissance, `lag_1`) ou proportion de features en dérive (KS / $\chi^2$, p-value < 0.05) $\ge 30\%$
 * **Comportement autonome du système :** Le Flow Prefect de monitoring (planifié par CRON) calcule les statistiques, expose les métriques sur `/metrics` (alerte Prometheus) et génère le rapport HTML Evidently. En cas de dépassement du seuil, il déclenche le Flow de réentraînement incluant les données récentes ; le nouveau modèle (challenger) est comparé au champion sur la MAE, promu dans le Model Registry s'il est meilleur, puis déployé sur l'environnement inactif (green) avant bascule du trafic.
 
@@ -95,10 +95,10 @@ GitHub (PR) ──► Actions CI (lint + pytest) + rapport CML ──► Image D
 
 ## 6. Planning Prévisionnel & Validation Enseignant
 
-* [ ] **Jalon 1 (S2) :** Dépôt initialisé, Synopsis validé, Dataset importé sous DVC
-* [ ] **Jalon 2 (S4) :** Pipeline DVC + MLflow fonctionnels, 1ers tests Pytest
-* [ ] **Jalon 3 (S5) :** API FastAPI opérationnelle, Dockerfile validé, Workflow CI actif
-* [ ] **Jalon 4 (S6) :** Flow Prefect orchestré, Détection de drift & Prometheus
+* [x] **Jalon 1 (S2) :** Dépôt initialisé, Synopsis validé, Dataset importé sous DVC
+* [x] **Jalon 2 (S4) :** Pipeline DVC + MLflow fonctionnels, 1ers tests Pytest
+* [x] **Jalon 3 (S5) :** API FastAPI opérationnelle, Dockerfile validé, Workflow CI actif
+* [x] **Jalon 4 (S6) :** Flow Prefect orchestré, Détection de drift & Prometheus
 * [ ] **Jalon Final (S8) :** Tag `v1.0-release`, Rapport PDF et Soutenance
 
 > **Avis de l'Enseignant :** `[  ] VALIDÉ  /  [  ] À REVOIR`  
