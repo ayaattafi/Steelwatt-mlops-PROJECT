@@ -1,0 +1,7 @@
+SERVICE       IMAGE                      STATUS                  PORTS
+api-blue      steelwatt-api:blue         Up 14 hours (healthy)   8000/tcp
+api-green     steelwatt-api:green        Up 14 hours (healthy)   8000/tcp
+front         steelwatt-front:latest     Up 14 hours (healthy)   0.0.0.0:8080->8080/tcp, [::]:8080->8080/tcp
+nginx         nginx:1.27-alpine          Up 14 hours             0.0.0.0:8000->80/tcp, [::]:8000->80/tcp
+prometheus    prom/prometheus:v3.5.0     Up 14 hours             0.0.0.0:9090->9090/tcp, [::]:9090->9090/tcp
+pushgateway   prom/pushgateway:v1.11.1   Up 14 hours             0.0.0.0:9091->9091/tcp, [::]:9091->9091/tcp
