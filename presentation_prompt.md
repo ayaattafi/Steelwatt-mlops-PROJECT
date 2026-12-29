@@ -1,6 +1,6 @@
 Tu es mon assistant PowerPoint. Mets à jour la présentation ouverte `presentation_steelwatt.pptx` (6 diapositives, « Projet MLOps · Suivi d'avancement », TEKUP University 2026–2027, équipe ATTAFI Aya · CHERNI Louay · KHADHRAOUI Tayf · LAHMER Chedi, enseignant Haythem Ghazouani). Elle date du point d'avancement intermédiaire : le projet est maintenant **terminé** et la présentation devient celle de la **soutenance finale**. Garde la charte graphique, les couleurs, les polices, le pied de page « SteelWatt · Prévision MLOps de la consommation électrique d'une aciérie à 1 h » et la numérotation « n / N ». Garde le français. Ne touche pas aux images existantes sauf indication. Là où j'écris `[CAPTURE : …]`, insère un cadre image vide de la taille indiquée, avec ce texte en gris à l'intérieur : je remplacerai chaque cadre par une capture d'écran du système final.
 
-## Changements globaux
+# Changements globaux
 
 - Sous-titre de la page de titre : remplace « Projet MLOps · Suivi d'avancement » par « Projet MLOps · Soutenance finale ».
 - Retire partout les pastilles de légende « Réalisé / En cours / Prévu » : tout est réalisé.
