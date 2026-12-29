@@ -64,12 +64,13 @@ jobs:
               r = m[name]
               print(f"| {label} | {r['mae']:.2f} | {r['rmse']:.2f} | {r['r2']:.3f} | {r['persistence_mae']:.2f} | {100 * r['gain_vs_persistence']:.1f} % |")
           print()
-          print(open("reports/model_comparison.md").read())
-          print("![Réel vs prévu](reports/figures/pred_vs_actual.png)")
-          print("![LSTM](reports/figures/lstm_loss.png)")
+          print("Figures (reel vs prevu, courble LSTM, etc.) artefact `figure` de ce run.")
           EOF
-          cml comment create report.md
-
+          cml comment create --publish=false report.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: figures
+          path: reports/figures
   docker:
     needs: lint-test
     runs-on: ubuntu-latest
